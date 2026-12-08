@@ -1,0 +1,36 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Outer 3D Shield Shell -->
+    <path android:pathData="M16,2.5L27,6.8V15.5C27,22.4 22.3,27.8 16,30C9.7,27.8 5,22.4 5,15.5V6.8L16,2.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="5" android:startY="3" android:endX="27" android:endY="29">
+                <item android:color="#FF2E384D" android:offset="0.0" />
+                <item android:color="#FF111622" android:offset="0.6" />
+                <item android:color="#FF07090F" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Inner Mint Core -->
+    <path android:pathData="M16,5.2L24.2,8.4V15.3C24.2,20.7 20.6,25.0 16,26.9C11.4,25.0 7.8,20.7 7.8,15.3V8.4L16,5.2Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="13" android:centerY="10" android:gradientRadius="16">
+                <item android:color="#FF5AFFC3" android:offset="0.0" />
+                <item android:color="#FF14F195" android:offset="0.55" />
+                <item android:color="#FF0A6B45" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Glass Bevel Left -->
+    <path android:pathData="M16,5.2V26.9C11.4,25.0 7.8,20.7 7.8,15.3V8.4L16,5.2Z"
+        android:fillColor="#22FFFFFF" />
+    <!-- Checkmark -->
+    <path android:pathData="M12,15.8L14.8,18.6L20.5,12.4"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#FF03180E" />
+</vector>

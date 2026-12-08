@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Outer 3D Ember-Orange Liquid Orb -->
+    <path android:pathData="M16,2A14,14 0 1,0 16,30A14,14 0 1,0 16,2Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="11" android:centerY="9" android:gradientRadius="18">
+                <item android:color="#FFFFA66B" android:offset="0.0" />
+                <item android:color="#FFFF6B1A" android:offset="0.55" />
+                <item android:color="#FF782008" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Mic Capsule -->
+    <path android:pathData="M16,8C14.34,8 13,9.34 13,11V16C13,17.66 14.34,19 16,19C17.66,19 19,17.66 19,16V11C19,9.34 17.66,8 16,8Z"
+        android:fillColor="#FFFFFFFF" />
+    <!-- Mic Cradle -->
+    <path android:pathData="M10.5,15.5C10.5,18.54 12.96,21 16,21C19.04,21 21.5,18.54 21.5,15.5M16,21V24.5M12.5,24.5H19.5"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:strokeColor="#FFFFF2E8" />
+    <!-- Specular Arc -->
+    <path android:pathData="M8.5,8.5C10.8,5.5 14.5,4.5 18,5.2C14.8,6.2 11.5,7.8 9.2,10.2Z"
+        android:fillColor="#77FFFFFF" />
+</vector>

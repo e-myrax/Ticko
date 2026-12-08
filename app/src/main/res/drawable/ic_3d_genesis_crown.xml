@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- 3D Hexagonal Genesis Prism -->
+    <path android:pathData="M16,2L28,9V23L16,30L4,23V9L16,2Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="4" android:startY="2" android:endX="28" android:endY="30">
+                <item android:color="#FF14F195" android:offset="0.0" />
+                <item android:color="#FF4CB8FF" android:offset="0.5" />
+                <item android:color="#FF9945FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Facet Shade -->
+    <path android:pathData="M16,2L28,9V23L16,30V2Z" android:fillColor="#22000000" />
+    <!-- Inner Star -->
+    <path android:pathData="M16,8L18.4,13.6L24,16L18.4,18.4L16,24L13.6,18.4L8,16L13.6,13.6Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

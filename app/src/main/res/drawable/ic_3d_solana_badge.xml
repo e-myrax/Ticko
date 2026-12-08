@@ -1,0 +1,55 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Ambient shadow base -->
+    <path android:pathData="M16,30C23.18,30 29,28.66 29,27C29,25.34 23.18,24 16,24C8.82,24 3,25.34 3,27C3,28.66 8.82,30 16,30Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="16" android:centerY="27" android:gradientRadius="13">
+                <item android:color="#5514F195" android:offset="0.0" />
+                <item android:color="#00000000" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 3D Rounded Obsidian Tile -->
+    <path android:pathData="M7,3H25C27.21,3 29,4.79 29,7V23C29,25.21 27.21,27 25,27H7C4.79,27 3,25.21 3,23V7C3,4.79 4.79,3 7,3Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="4" android:startY="3" android:endX="28" android:endY="27">
+                <item android:color="#FF1E2433" android:offset="0.0" />
+                <item android:color="#FF0B0E14" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Top Specular Bevel -->
+    <path android:pathData="M7,3.6H25C26.88,3.6 28.4,5.12 28.4,7V8.5C28.4,6.4 26.88,4.8 25,4.8H7C5.12,4.8 3.6,6.4 3.6,8.5V7C3.6,5.12 5.12,3.6 7,3.6Z"
+        android:fillColor="#44FFFFFF" />
+    <!-- Top Bar -->
+    <path android:pathData="M9.5,9.5H23.2L21.0,12.1H7.3L9.5,9.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="7" android:startY="9" android:endX="23" android:endY="12">
+                <item android:color="#FF14F195" android:offset="0.0" />
+                <item android:color="#FF55B6FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Middle Bar -->
+    <path android:pathData="M7.3,14.2H21.0L23.2,16.8H9.5L7.3,14.2Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="7" android:startY="14" android:endX="23" android:endY="17">
+                <item android:color="#FF3EE2B8" android:offset="0.0" />
+                <item android:color="#FF8F5BFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Bottom Bar -->
+    <path android:pathData="M9.5,18.9H23.2L21.0,21.5H7.3L9.5,18.9Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="7" android:startY="19" android:endX="23" android:endY="22">
+                <item android:color="#FF9945FF" android:offset="0.0" />
+                <item android:color="#FF14F195" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
