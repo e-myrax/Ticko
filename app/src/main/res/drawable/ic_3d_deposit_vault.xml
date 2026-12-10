@@ -1,0 +1,41 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Mint ambient floor shadow -->
+    <path android:pathData="M16,30C23.18,30 29,28.66 29,27C29,25.34 23.18,24 16,24C8.82,24 3,25.34 3,27C3,28.66 8.82,30 16,30Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="16" android:centerY="27" android:gradientRadius="13">
+                <item android:color="#6614F195" android:offset="0.0" />
+                <item android:color="#00000000" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 3D Glass Vault Base -->
+    <path android:pathData="M5,18.5H27C28.1,18.5 29,19.4 29,20.5V24.5C29,26.16 27.66,27.5 26,27.5H6C4.34,27.5 3,26.16 3,24.5V20.5C3,19.4 3.9,18.5 5,18.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="3" android:startY="18" android:endX="29" android:endY="28">
+                <item android:color="#FF283548" android:offset="0.0" />
+                <item android:color="#FF121822" android:offset="0.6" />
+                <item android:color="#FF090C12" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M5,19.2H27C27.7,19.2 28.3,19.8 28.3,20.5V21.2C28.3,20.2 27.7,19.8 27,19.8H5C4.3,19.8 3.7,20.2 3.7,21.2V20.5C3.7,19.8 4.3,19.2 5,19.2Z"
+        android:fillColor="#4DFFFFFF" />
+    <!-- 3D Mint Downward Deposit Arrow -->
+    <path android:pathData="M13.2,4.5H18.8C19.6,4.5 20.2,5.1 20.2,5.9V13.5H23.4C24.4,13.5 24.9,14.7 24.2,15.4L17.1,22.5C16.5,23.1 15.5,23.1 14.9,22.5L7.8,15.4C7.1,14.7 7.6,13.5 8.6,13.5H11.8V5.9C11.8,5.1 12.4,4.5 13.2,4.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="10" android:startY="4" android:endX="22" android:endY="23">
+                <item android:color="#FF8BFFDA" android:offset="0.0" />
+                <item android:color="#FF14F195" android:offset="0.55" />
+                <item android:color="#FF0B9E63" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Highlight ridge -->
+    <path android:pathData="M13.5,5.4H16.5V14.2H13.5V5.4Z"
+        android:fillColor="#44FFFFFF" />
+</vector>

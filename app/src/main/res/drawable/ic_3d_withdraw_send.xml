@@ -1,0 +1,41 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Warm Ember ambient floor shadow -->
+    <path android:pathData="M16,30C23.18,30 29,28.66 29,27C29,25.34 23.18,24 16,24C8.82,24 3,25.34 3,27C3,28.66 8.82,30 16,30Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="16" android:centerY="27" android:gradientRadius="13">
+                <item android:color="#66FF6D1F" android:offset="0.0" />
+                <item android:color="#00000000" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 3D Dark Obsidian Tray Base -->
+    <path android:pathData="M5,19.5H27C28.1,19.5 29,20.4 29,21.5V24.8C29,26.3 27.7,27.5 26,27.5H6C4.3,27.5 3,26.3 3,24.8V21.5C3,20.4 3.9,19.5 5,19.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="3" android:startY="19" android:endX="29" android:endY="28">
+                <item android:color="#FF2F2334" android:offset="0.0" />
+                <item android:color="#FF17111C" android:offset="0.6" />
+                <item android:color="#FF09070D" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M5,20.2H27C27.7,20.2 28.3,20.8 28.3,21.5V22.2C28.3,21.2 27.7,20.8 27,20.8H5C4.3,20.8 3.7,21.2 3.7,22.2V21.5C3.7,20.8 4.3,20.2 5,20.2Z"
+        android:fillColor="#44FFFFFF" />
+    <!-- 3D Ember Upward Withdraw Arrow -->
+    <path android:pathData="M14.9,4.5C15.5,3.9 16.5,3.9 17.1,4.5L24.2,11.6C24.9,12.3 24.4,13.5 23.4,13.5H20.2V21.1C20.2,21.9 19.6,22.5 18.8,22.5H13.2C12.4,22.5 11.8,21.9 11.8,21.1V13.5H8.6C7.6,13.5 7.1,12.3 7.8,11.6L14.9,4.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="10" android:startY="4" android:endX="22" android:endY="22">
+                <item android:color="#FFFFC07A" android:offset="0.0" />
+                <item android:color="#FFFF6D1F" android:offset="0.55" />
+                <item android:color="#FFB83500" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Specular arrow ridge -->
+    <path android:pathData="M13.5,12.2H16.2V21.4H13.5V12.2Z"
+        android:fillColor="#3DFFFFFF" />
+</vector>

@@ -6,4 +6,10 @@
     <string name="connect_seeker_cta">Connect with Seeker</string>
     <string name="ready_to_tap_nfc">Ready to tap phones to exchange trade intent.</string>
     <string name="ai_gemini_active_badge">Gemini 4 Hydrogen + CoinGecko MCP</string>
+    <string name="portfolio_title">Mainnet Portfolio</string>
+    <string name="portfolio_connect_cta">Connect Wallet</string>
+    <string name="portfolio_deposit_cta">Deposit</string>
+    <string name="portfolio_withdraw_cta">Withdraw</string>
+    <string name="strategy_auto_cta">Auto DCA / TP</string>
+    <string name="strategy_sheet_title">Smart Voice DCA &amp; Auto-Take-Profit</string>
 </resources>

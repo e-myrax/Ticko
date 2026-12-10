@@ -21,6 +21,7 @@ import com.example.domain.model.McpToolInfo
 import com.example.domain.model.PortfolioHealthReport
 import com.example.domain.model.SectorSummary
 import com.example.domain.model.StagedSwapQuote
+import com.example.domain.model.StrategyConfigMode
 import com.example.domain.model.TokenMarketSnapshot
 import com.example.domain.model.VoiceIntent
 import com.example.domain.model.WalletSessionState
@@ -31,6 +32,7 @@ import com.example.hardware.HapticFeedbackEngine
 import com.example.hardware.NfcTradePayload
 import com.example.hardware.SeekerSensorMonitor
 import com.example.service.WatcherNotificationHelper
+import com.example.solana.SolanaTransferBuilder
 import com.example.solana.WalletTxOutcome
 import com.example.widget.VoiceTraderGlanceWidget
 import com.solana.mobilewalletadapter.clientlib.ActivityResultSender
@@ -44,6 +46,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
+
+enum class PendingPortfolioAction {
+    NONE,
+    DEPOSIT,
+    WITHDRAW
+}
 
 enum class AppScreen {
     WALLET_CONNECT_GATE,
@@ -107,8 +115,35 @@ data class VoiceTraderUiState(
     val sunlightHighContrast: Boolean = false,
     val isPipMode: Boolean = false,
     val nfcStatusMessage: String = "Ready to tap phones to exchange trade intent.",
-    val hasPostConnectAiConversation: Boolean = false
-)
+    val hasPostConnectAiConversation: Boolean = false,
+    val solSpotPriceUsd: Double = 0.0,
+    val isDepositSheetOpen: Boolean = false,
+    val isWithdrawSheetOpen: Boolean = false,
+    val isWithdrawing: Boolean = false,
+    val withdrawStatusMessage: String? = null,
+    val withdrawTxSignature: String? = null,
+    val isStrategySheetOpen: Boolean = false,
+    val strategySheetMode: StrategyConfigMode = StrategyConfigMode.DCA,
+    val strategyConfigFeedback: String? = null,
+    val isSavingStrategy: Boolean = false
+) {
+    val effectiveSolPriceUsd: Double
+        get() = corePrices.firstOrNull { it.symbol.equals("SOL", ignoreCase = true) }?.priceUsd
+            ?.takeIf { it > 0.0 }
+            ?: trendingPools.firstOrNull { it.symbol.equals("SOL", ignoreCase = true) }?.priceUsd
+                ?.takeIf { it > 0.0 }
+            ?: solSpotPriceUsd
+
+    val portfolioUsdcEquivalent: Double
+        get() = if (walletSession.isConnected) {
+            (walletSession.solBalance * effectiveSolPriceUsd).coerceAtLeast(0.0)
+        } else {
+            0.0
+        }
+
+    val sol24hChangePct: Double
+        get() = corePrices.firstOrNull { it.symbol.equals("SOL", ignoreCase = true) }?.priceChange24h ?: 0.0
+}
 
 class VoiceTraderViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -136,6 +171,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
     private var countdownJob: Job? = null
     private var realtimeAlertJob: Job? = null
     private var pendingDeepLinkCommand: String? = null
+    private var pendingPortfolioAction: PendingPortfolioAction = PendingPortfolioAction.NONE
 
     private val persistedDbFlow = combine(
         watcherRepo.allWatchers,
@@ -169,19 +205,17 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             walletManager.restoreSavedSession()
             val connected = walletManager.sessionState.value.isConnected
+            val solPrice = if (connected) {
+                runCatching { marketRepo.fetchSimpleSolPriceUsd() }.getOrDefault(0.0)
+            } else 0.0
             _mutableState.update { state ->
                 state.copy(
                     hasCheckedSavedSession = true,
-                    activeScreen = if (connected) {
-                        if (state.activeScreen == AppScreen.WALLET_CONNECT_GATE) AppScreen.HOME else state.activeScreen
-                    } else {
-                        AppScreen.WALLET_CONNECT_GATE
-                    }
+                    solSpotPriceUsd = if (solPrice > 0.0) solPrice else state.solSpotPriceUsd,
+                    activeScreen = if (state.activeScreen == AppScreen.WALLET_CONNECT_GATE) AppScreen.HOME else state.activeScreen
                 )
             }
-            if (connected) {
-                syncWakeWordPipeline()
-            }
+            syncWakeWordPipeline()
         }
         viewModelScope.launch {
             voicePipeline.isListening.collect { listening ->
@@ -195,9 +229,6 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
         }
         viewModelScope.launch {
             voicePipeline.wakeWordDetectedFlow.collect { word ->
-                if (!walletManager.sessionState.value.isConnected && !_mutableState.value.hasSkippedWalletGate) {
-                    return@collect
-                }
                 _mutableState.update {
                     it.copy(
                         lastWakeWordHeard = word,
@@ -229,16 +260,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
         }
         viewModelScope.launch {
             voicePipeline.transcriptFlow.collect { finalTranscript ->
-                if (walletManager.sessionState.value.isConnected || _mutableState.value.hasSkippedWalletGate) {
-                    submitCommand(finalTranscript)
-                } else {
-                    _mutableState.update {
-                        it.copy(
-                            activeScreen = AppScreen.WALLET_CONNECT_GATE,
-                            statusHeadline = "Connect your Solana wallet first to trade."
-                        )
-                    }
-                }
+                submitCommand(finalTranscript)
             }
         }
         viewModelScope.launch {
@@ -296,15 +318,6 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun openVoiceStage(autoListen: Boolean = true) {
-        if (!uiState.value.walletSession.isConnected && !uiState.value.hasSkippedWalletGate) {
-            _mutableState.update {
-                it.copy(
-                    activeScreen = AppScreen.WALLET_CONNECT_GATE,
-                    statusHeadline = "Connect your Solana wallet first to enter the Voice Agent."
-                )
-            }
-            return
-        }
         navigateTo(AppScreen.VOICE_ORB)
         if (autoListen) {
             startVoiceCapture()
@@ -318,7 +331,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                 hasSkippedWalletGate = true,
                 activeScreen = AppScreen.HOME,
                 backStack = emptyList(),
-                statusHeadline = "Dev Mode • Wallet gate skipped (connect anytime in Wallet tab)"
+                statusHeadline = "Portfolio ready — connect wallet anytime to view USDC balance"
             )
         }
         syncWakeWordPipeline()
@@ -327,11 +340,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
     fun setWakeWordEnabled(enabled: Boolean) {
         viewModelScope.launch {
             enclave.saveGuardrails(uiState.value.guardrails.copy(wakeWordEnabled = enabled))
-            if (uiState.value.walletSession.isConnected || uiState.value.hasSkippedWalletGate) {
-                voicePipeline.setContinuousWakeWordEnabled(enabled)
-            } else {
-                voicePipeline.setContinuousWakeWordEnabled(false)
-            }
+            voicePipeline.setContinuousWakeWordEnabled(enabled)
             if (enabled) haptics.playListeningTick()
         }
     }
@@ -342,9 +351,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun syncWakeWordPipeline() {
         val current = uiState.value
-        val shouldArm = (current.walletSession.isConnected || current.hasSkippedWalletGate) &&
-            current.guardrails.wakeWordEnabled
-        voicePipeline.setContinuousWakeWordEnabled(shouldArm)
+        voicePipeline.setContinuousWakeWordEnabled(current.guardrails.wakeWordEnabled)
     }
 
     fun queueOrExecuteDeepLinkSwap(command: String) {
@@ -352,12 +359,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
             submitCommand(command, routeToChatIfFromHome = false)
         } else {
             pendingDeepLinkCommand = command
-            _mutableState.update {
-                it.copy(
-                    activeScreen = AppScreen.WALLET_CONNECT_GATE,
-                    statusHeadline = "Connect your Solana wallet to complete alert swap."
-                )
-            }
+            submitCommand(command, routeToChatIfFromHome = false)
         }
     }
 
@@ -508,6 +510,9 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                 pools = pools,
                 guardrails = uiState.value.guardrails
             )
+            val solFallback = prices.firstOrNull { it.symbol.equals("SOL", ignoreCase = true) }?.priceUsd
+                ?.takeIf { it > 0.0 }
+                ?: runCatching { marketRepo.fetchSimpleSolPriceUsd() }.getOrDefault(0.0)
             val error = if (prices.isEmpty() && pools.isEmpty()) {
                 "Unable to reach CoinGecko API. Check network connectivity."
             } else null
@@ -518,6 +523,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                     trendingPools = pools,
                     whaleRadar = radar,
                     mcpTools = tools,
+                    solSpotPriceUsd = if (solFallback > 0.0) solFallback else it.solSpotPriceUsd,
                     isLoadingMarkets = false,
                     marketError = error
                 )
@@ -727,22 +733,35 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                 haptics.playQuoteLocked()
                 val wasOnGate = _mutableState.value.activeScreen == AppScreen.WALLET_CONNECT_GATE
                 val stayInVoice = _mutableState.value.activeScreen == AppScreen.VOICE_ORB
+                val stayOnHome = _mutableState.value.activeScreen == AppScreen.HOME
                 val pendingCmd = pendingDeepLinkCommand
+                val queuedPortfolioAction = pendingPortfolioAction
                 pendingDeepLinkCommand = null
+                pendingPortfolioAction = PendingPortfolioAction.NONE
+
+                val fetchedSolPrice = if (_mutableState.value.effectiveSolPriceUsd <= 0.0) {
+                    runCatching { marketRepo.fetchSimpleSolPriceUsd() }.getOrDefault(0.0)
+                } else {
+                    _mutableState.value.effectiveSolPriceUsd
+                }
 
                 _mutableState.update {
                     it.copy(
                         hasPostConnectAiConversation = false,
                         hasCheckedSavedSession = true,
                         hasSkippedWalletGate = false,
+                        solSpotPriceUsd = if (fetchedSolPrice > 0.0) fetchedSolPrice else it.solSpotPriceUsd,
+                        isDepositSheetOpen = queuedPortfolioAction == PendingPortfolioAction.DEPOSIT,
+                        isWithdrawSheetOpen = queuedPortfolioAction == PendingPortfolioAction.WITHDRAW,
                         activeScreen = when {
                             pendingCmd != null -> AppScreen.HOME
-                            wasOnGate -> AppScreen.VOICE_ORB
+                            stayOnHome -> AppScreen.HOME
+                            wasOnGate -> AppScreen.HOME
                             stayInVoice -> AppScreen.VOICE_ORB
-                            else -> AppScreen.CHAT_BOX
+                            else -> it.activeScreen
                         },
-                        backStack = if (wasOnGate || pendingCmd != null) listOf(AppScreen.HOME) else it.backStack,
-                        statusHeadline = "Connected to ${session.shortAddress} — say \"Hello\" or \"Ticko\" to trade!"
+                        backStack = if (wasOnGate || pendingCmd != null || stayOnHome) emptyList() else it.backStack,
+                        statusHeadline = "Connected to ${session.shortAddress} — ${String.format("%.4f", session.solBalance)} SOL live"
                     )
                 }
                 refreshPortfolioHealth(session.publicKeyBase58)
@@ -750,13 +769,222 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
 
                 if (pendingCmd != null) {
                     submitCommand(pendingCmd, routeToChatIfFromHome = false)
-                } else {
+                } else if (!stayOnHome) {
                     kickoffPostConnectConversation(session)
                 }
             }.onFailure { err ->
+                pendingPortfolioAction = PendingPortfolioAction.NONE
                 haptics.playGuardrailWarning()
                 _mutableState.update {
                     it.copy(statusHeadline = err.localizedMessage ?: "Wallet connection failed.")
+                }
+            }
+        }
+    }
+
+    fun openDepositSheet(sender: ActivityResultSender) {
+        if (!uiState.value.walletSession.isConnected) {
+            pendingPortfolioAction = PendingPortfolioAction.DEPOSIT
+            connectWallet(sender)
+            return
+        }
+        haptics.playListeningTick()
+        _mutableState.update {
+            it.copy(
+                isDepositSheetOpen = true,
+                isWithdrawSheetOpen = false
+            )
+        }
+    }
+
+    fun closeDepositSheet() {
+        _mutableState.update { it.copy(isDepositSheetOpen = false) }
+    }
+
+    fun openWithdrawSheet(sender: ActivityResultSender) {
+        if (!uiState.value.walletSession.isConnected) {
+            pendingPortfolioAction = PendingPortfolioAction.WITHDRAW
+            connectWallet(sender)
+            return
+        }
+        haptics.playListeningTick()
+        _mutableState.update {
+            it.copy(
+                isWithdrawSheetOpen = true,
+                isDepositSheetOpen = false,
+                withdrawStatusMessage = null,
+                withdrawTxSignature = null
+            )
+        }
+    }
+
+    fun closeWithdrawSheet() {
+        _mutableState.update {
+            it.copy(
+                isWithdrawSheetOpen = false,
+                isWithdrawing = false
+            )
+        }
+    }
+
+    fun refreshPortfolioBalance() {
+        val pubkey = uiState.value.walletSession.publicKeyBase58 ?: return
+        viewModelScope.launch {
+            haptics.playListeningTick()
+            walletManager.refreshAccountMetrics(pubkey)
+            val solPrice = runCatching { marketRepo.fetchSimpleSolPriceUsd() }.getOrDefault(0.0)
+            if (solPrice > 0.0) {
+                _mutableState.update { it.copy(solSpotPriceUsd = solPrice) }
+            }
+            refreshPortfolioHealth(pubkey)
+        }
+    }
+
+    fun submitWithdrawSol(
+        activity: FragmentActivity,
+        sender: ActivityResultSender,
+        recipientAddress: String,
+        solAmount: Double
+    ) {
+        val session = uiState.value.walletSession
+        val senderPubkey = session.publicKeyBase58
+        if (!session.isConnected || senderPubkey.isNullOrBlank()) {
+            openWithdrawSheet(sender)
+            return
+        }
+        val cleanRecipient = recipientAddress.trim()
+        if (!SolanaTransferBuilder.isValidSolanaPublicKey(cleanRecipient)) {
+            haptics.playGuardrailWarning()
+            _mutableState.update {
+                it.copy(withdrawStatusMessage = "Enter a valid Solana Mainnet Base58 wallet address.")
+            }
+            return
+        }
+        val feeReserveSol = 0.00001
+        val maxSendable = (session.solBalance - feeReserveSol).coerceAtLeast(0.0)
+        if (solAmount <= 0.0 || solAmount > maxSendable) {
+            haptics.playGuardrailWarning()
+            _mutableState.update {
+                it.copy(
+                    withdrawStatusMessage = if (maxSendable <= 0.0) {
+                        "Insufficient Mainnet SOL balance to cover transfer and network fee."
+                    } else {
+                        "Amount exceeds fee-safe balance (max ${String.format("%.4f", maxSendable)} SOL)."
+                    }
+                )
+            }
+            return
+        }
+
+        val usdEquivalent = solAmount * uiState.value.effectiveSolPriceUsd
+        val currentGuardrails = uiState.value.guardrails
+        if (enclave.requiresBiometricForAmount(usdEquivalent, currentGuardrails)) {
+            enclave.authenticateWithBiometric(
+                activity = activity,
+                title = "Authorize SOL Withdrawal",
+                subtitle = "Send ${String.format("%.4f", solAmount)} SOL (~$${String.format("%.2f", usdEquivalent)} USDC) via MWA",
+                onAuthorized = {
+                    executeMwaSolTransfer(sender, senderPubkey, cleanRecipient, solAmount, usdEquivalent)
+                },
+                onDenied = { reason ->
+                    haptics.playGuardrailWarning()
+                    _mutableState.update { it.copy(withdrawStatusMessage = "Biometric denied: $reason") }
+                }
+            )
+        } else {
+            executeMwaSolTransfer(sender, senderPubkey, cleanRecipient, solAmount, usdEquivalent)
+        }
+    }
+
+    private fun executeMwaSolTransfer(
+        sender: ActivityResultSender,
+        senderPubkey: String,
+        recipientPubkey: String,
+        solAmount: Double,
+        usdEquivalent: Double
+    ) {
+        viewModelScope.launch {
+            _mutableState.update {
+                it.copy(
+                    isWithdrawing = true,
+                    withdrawStatusMessage = "Fetching Solana Mainnet blockhash...",
+                    withdrawTxSignature = null
+                )
+            }
+            val blockhash = rpcClient.getLatestBlockhash()
+            if (blockhash.isNullOrBlank()) {
+                haptics.playGuardrailWarning()
+                _mutableState.update {
+                    it.copy(
+                        isWithdrawing = false,
+                        withdrawStatusMessage = "Could not fetch Solana Mainnet blockhash. Check network connection."
+                    )
+                }
+                return@launch
+            }
+
+            val lamports = (solAmount * 1_000_000_000.0).toLong().coerceAtLeast(1L)
+            val txBase64 = runCatching {
+                SolanaTransferBuilder.buildSolTransferBase64(
+                    senderBase58 = senderPubkey,
+                    recipientBase58 = recipientPubkey,
+                    lamports = lamports,
+                    recentBlockhashBase58 = blockhash
+                )
+            }.getOrElse { err ->
+                haptics.playGuardrailWarning()
+                _mutableState.update {
+                    it.copy(
+                        isWithdrawing = false,
+                        withdrawStatusMessage = err.localizedMessage ?: "Failed to encode SOL transfer."
+                    )
+                }
+                return@launch
+            }
+
+            _mutableState.update {
+                it.copy(withdrawStatusMessage = "Awaiting MWA wallet signature...")
+            }
+
+            when (val outcome = walletManager.signAndSendSerializedTransaction(sender, txBase64)) {
+                is WalletTxOutcome.Confirmed -> {
+                    haptics.playTransactionConfirmed()
+                    watcherRepo.recordReceipt(
+                        TradeReceiptEntity(
+                            signature = outcome.signatureBase58,
+                            inputSymbol = "SOL",
+                            outputSymbol = "TRANSFER",
+                            outputMint = recipientPubkey,
+                            amountUsd = usdEquivalent,
+                            inputAmountFormatted = String.format("%.4f", solAmount),
+                            outputAmountFormatted = "${recipientPubkey.take(4)}...${recipientPubkey.takeLast(4)}",
+                            dexRoute = "Solana SystemProgram",
+                            status = "CONFIRMED"
+                        )
+                    )
+                    refreshPortfolioHealth(senderPubkey)
+                    _mutableState.update {
+                        it.copy(
+                            isWithdrawing = false,
+                            withdrawTxSignature = outcome.signatureBase58,
+                            withdrawStatusMessage = "Sent ${String.format("%.4f", solAmount)} SOL on Mainnet.",
+                            statusHeadline = "Withdrawal confirmed: ${String.format("%.4f", solAmount)} SOL"
+                        )
+                    }
+                }
+
+                is WalletTxOutcome.NoWalletInstalled -> {
+                    haptics.playGuardrailWarning()
+                    _mutableState.update {
+                        it.copy(isWithdrawing = false, withdrawStatusMessage = outcome.message)
+                    }
+                }
+
+                is WalletTxOutcome.Rejected -> {
+                    haptics.playGuardrailWarning()
+                    _mutableState.update {
+                        it.copy(isWithdrawing = false, withdrawStatusMessage = outcome.message)
+                    }
                 }
             }
         }
@@ -809,18 +1037,21 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
 
     fun disconnectWallet(sender: ActivityResultSender) {
         viewModelScope.launch {
-            voicePipeline.setContinuousWakeWordEnabled(false)
             voicePipeline.stopListening()
             voicePipeline.stopSpeaking()
             walletManager.disconnect(sender)
             _mutableState.update {
                 it.copy(
-                    activeScreen = AppScreen.WALLET_CONNECT_GATE,
+                    activeScreen = AppScreen.HOME,
                     backStack = emptyList(),
                     hasPostConnectAiConversation = false,
                     hasSkippedWalletGate = false,
-                    isWakeWordArmed = false,
-                    statusHeadline = "Wallet disconnected. Connect to continue."
+                    isDepositSheetOpen = false,
+                    isWithdrawSheetOpen = false,
+                    isWithdrawing = false,
+                    withdrawStatusMessage = null,
+                    withdrawTxSignature = null,
+                    statusHeadline = "Wallet disconnected — Portfolio reset to $0.00 USDC."
                 )
             }
         }
@@ -990,6 +1221,22 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                     modelTag = activeModelTag,
                     recordInHistory = fromFastPath
                 )
+                IntentType.OPEN_STRATEGY_CONFIG -> {
+                    val targetMode = if (resolvedIntent.targetQuery == "TAKE_PROFIT") {
+                        StrategyConfigMode.TAKE_PROFIT
+                    } else {
+                        StrategyConfigMode.DCA
+                    }
+                    val reply = if (targetMode == StrategyConfigMode.TAKE_PROFIT) {
+                        "Opening Auto-Take-Profit strategy configurator."
+                    } else {
+                        "Opening Smart Voice DCA configurator."
+                    }
+                    if (fromFastPath) aiRepo.recordExternalTurn(cleaned, reply)
+                    appendConversation(ConversationRole.ASSISTANT, reply)
+                    openStrategyConfigSheet(targetMode)
+                    voicePipeline.speak(reply)
+                }
                 IntentType.PORTFOLIO_HEALTH -> handlePortfolioHealthVoice(
                     userPrompt = cleaned,
                     preSynthesizedSummary = geminiSummary,
@@ -1291,9 +1538,45 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
         voicePipeline.speak(reply)
     }
 
+    fun openStrategyConfigSheet(mode: StrategyConfigMode = StrategyConfigMode.DCA) {
+        haptics.playListeningTick()
+        _mutableState.update {
+            it.copy(
+                isStrategySheetOpen = true,
+                strategySheetMode = mode,
+                strategyConfigFeedback = null,
+                isDepositSheetOpen = false,
+                isWithdrawSheetOpen = false
+            )
+        }
+    }
+
+    fun closeStrategyConfigSheet() {
+        _mutableState.update {
+            it.copy(
+                isStrategySheetOpen = false,
+                isSavingStrategy = false
+            )
+        }
+    }
+
     fun createQuickDcaStrategy(symbol: String = "SOL", amountUsd: Double = 25.0, intervalHours: Int = 168) {
+        val cleanSymbol = symbol.trim().uppercase().ifBlank { "SOL" }
+        val safeAmount = amountUsd.coerceAtLeast(1.0)
+        val safeCadence = intervalHours.coerceAtLeast(1)
         viewModelScope.launch {
-            val snap = marketRepo.resolveAndVerifyToken(symbol) ?: return@launch
+            _mutableState.update { it.copy(isSavingStrategy = true, strategyConfigFeedback = null) }
+            val snap = marketRepo.resolveAndVerifyToken(cleanSymbol)
+            if (snap == null) {
+                haptics.playGuardrailWarning()
+                _mutableState.update {
+                    it.copy(
+                        isSavingStrategy = false,
+                        strategyConfigFeedback = "Couldn't resolve $cleanSymbol on Solana Mainnet."
+                    )
+                }
+                return@launch
+            }
             watcherRepo.createStrategy(
                 StrategyOrderEntity(
                     strategyType = "DCA",
@@ -1301,25 +1584,51 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                     sourceMint = SolanaTokenRegistry.USDC_MINT,
                     targetSymbol = snap.symbol,
                     targetMint = snap.mintAddress,
-                    amountUsd = amountUsd,
-                    intervalHours = intervalHours,
+                    amountUsd = safeAmount,
+                    intervalHours = safeCadence,
                     baselinePriceUsd = snap.priceUsd,
                     targetPriceUsd = snap.priceUsd,
                     currentPriceUsd = snap.priceUsd,
-                    nextRunAtMs = System.currentTimeMillis() + intervalHours * 3_600_000L
+                    nextRunAtMs = System.currentTimeMillis() + safeCadence * 3_600_000L
                 )
             )
             haptics.playQuoteLocked()
+            val cadenceLabel = when {
+                safeCadence <= 1 -> "hourly"
+                safeCadence <= 24 -> "daily"
+                else -> "weekly"
+            }
+            val msg = "Armed $cadenceLabel $${safeAmount.toInt()} DCA into ${snap.symbol}."
+            appendConversation(ConversationRole.ASSISTANT, msg, suggestedToken = snap.symbol)
             _mutableState.update {
-                it.copy(statusHeadline = "Armed ${if (intervalHours <= 24) "daily" else "weekly"} $${amountUsd.toInt()} DCA into ${snap.symbol}.")
+                it.copy(
+                    isSavingStrategy = false,
+                    strategyConfigFeedback = msg,
+                    statusHeadline = msg,
+                    spokenResponse = msg
+                )
             }
         }
     }
 
     fun createQuickTakeProfit(symbol: String, gainPercent: Double = 25.0, amountUsd: Double = 25.0) {
+        val cleanSymbol = symbol.trim().uppercase().ifBlank { "SOL" }
+        val safeGain = gainPercent.coerceAtLeast(1.0)
+        val safeAmount = amountUsd.coerceAtLeast(1.0)
         viewModelScope.launch {
-            val snap = marketRepo.resolveAndVerifyToken(symbol) ?: return@launch
-            val targetPrice = snap.priceUsd * (1.0 + gainPercent / 100.0)
+            _mutableState.update { it.copy(isSavingStrategy = true, strategyConfigFeedback = null) }
+            val snap = marketRepo.resolveAndVerifyToken(cleanSymbol)
+            if (snap == null) {
+                haptics.playGuardrailWarning()
+                _mutableState.update {
+                    it.copy(
+                        isSavingStrategy = false,
+                        strategyConfigFeedback = "Couldn't resolve $cleanSymbol on Solana Mainnet."
+                    )
+                }
+                return@launch
+            }
+            val targetPrice = snap.priceUsd * (1.0 + safeGain / 100.0)
             watcherRepo.createStrategy(
                 StrategyOrderEntity(
                     strategyType = "TAKE_PROFIT",
@@ -1327,16 +1636,23 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                     sourceMint = snap.mintAddress,
                     targetSymbol = "USDC",
                     targetMint = SolanaTokenRegistry.USDC_MINT,
-                    amountUsd = amountUsd,
-                    targetGainPct = gainPercent,
+                    amountUsd = safeAmount,
+                    targetGainPct = safeGain,
                     baselinePriceUsd = snap.priceUsd,
                     targetPriceUsd = targetPrice,
                     currentPriceUsd = snap.priceUsd
                 )
             )
             haptics.playQuoteLocked()
+            val msg = "Auto Take-Profit armed on ${snap.symbol} at +${safeGain.toInt()}% ($${formatPrice(targetPrice)})."
+            appendConversation(ConversationRole.ASSISTANT, msg, suggestedToken = snap.symbol)
             _mutableState.update {
-                it.copy(statusHeadline = "Take-Profit set for ${snap.symbol} at +${gainPercent.toInt()}% ($${formatPrice(targetPrice)}).")
+                it.copy(
+                    isSavingStrategy = false,
+                    strategyConfigFeedback = msg,
+                    statusHeadline = msg,
+                    spokenResponse = msg
+                )
             }
         }
     }

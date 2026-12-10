@@ -138,6 +138,21 @@ class SolanaRpcClient(
         }
     }
 
+    suspend fun getLatestBlockhash(): String? = withContext(Dispatchers.IO) {
+        try {
+            val config = JsonObject().apply { addProperty("commitment", "finalized") }
+            val params = JsonArray().apply { add(config) }
+            val result = rpcCall("getLatestBlockhash", params) ?: return@withContext null
+            result.getAsJsonObject("result")
+                ?.getAsJsonObject("value")
+                ?.get("blockhash")
+                ?.asString
+        } catch (e: Exception) {
+            Log.w(TAG, "getLatestBlockhash failed: ${e.message}")
+            null
+        }
+    }
+
     private fun rpcCall(method: String, params: JsonArray): JsonObject? {
         val bodyObj = JsonObject().apply {
             addProperty("jsonrpc", "2.0")

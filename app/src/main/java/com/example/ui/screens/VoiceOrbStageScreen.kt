@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.model.StrategyConfigMode
 import com.example.ui.VoiceTraderUiState
 import com.example.ui.components.Iridescent3DEqualizerOrb
 import com.example.ui.components.LiquidGlassCard
@@ -82,6 +83,7 @@ fun VoiceOrbStageScreen(
     onToggleInlineInput: () -> Unit,
     onSubmitTextFallback: (String) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit = {},
+    onOpenStrategyConfig: (StrategyConfigMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
@@ -218,6 +220,79 @@ fun VoiceOrbStageScreen(
             )
 
             Spacer(modifier = Modifier.weight(if (compactHeight) 0.3f else 0.8f))
+
+            // Smart Voice DCA & Auto-Take-Profit Direct Hub Strip
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .padding(bottom = if (compactHeight) 4.dp else 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LiquidGlassPill(
+                    accentColor = OrbViolet,
+                    onClick = { onOpenStrategyConfig(StrategyConfigMode.DCA) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("voice_stage_strategy_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_3d_strategy_auto),
+                            contentDescription = "Configure Smart DCA & Auto Take-Profit",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "DCA / TP Setup",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                LiquidGlassPill(
+                    accentColor = SolanaMint,
+                    onClick = { onSubmitTextFallback("Set weekly $25 DCA into SOL") },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("voice_quick_dca_pill")
+                ) {
+                    Text(
+                        text = "DCA $25 SOL",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SolanaMint,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                }
+
+                LiquidGlassPill(
+                    accentColor = EmberOrange,
+                    onClick = { onSubmitTextFallback("Take profit on SOL at +25%") },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("voice_quick_tp_pill")
+                ) {
+                    Text(
+                        text = "TP +25% SOL",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = EmberGlowBright,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                }
+            }
 
         // Optional inline typed fallback bar (auto-shown if simulator lacks mic hardware)
         AnimatedVisibility(visible = state.showVoiceInlineInput) {

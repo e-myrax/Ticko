@@ -1,5 +1,10 @@
 package com.example.domain.model
 
+enum class StrategyConfigMode {
+    DCA,
+    TAKE_PROFIT
+}
+
 enum class IntentType {
     CONVERSE,
     EXECUTE_SWAP,
@@ -8,6 +13,7 @@ enum class IntentType {
     SECTOR_INTELLIGENCE,
     CREATE_WATCHER,
     CREATE_STRATEGY,
+    OPEN_STRATEGY_CONFIG,
     PORTFOLIO_HEALTH,
     OPEN_SCANNER,
     CANCEL_TRADE,

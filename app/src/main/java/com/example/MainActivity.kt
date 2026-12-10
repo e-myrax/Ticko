@@ -69,15 +69,19 @@ import com.example.ai.configureAppCheck
 import com.example.data.local.StrategyOrderEntity
 import com.example.domain.model.InAppAlertEvent
 import com.example.domain.model.RebalanceSuggestion
+import com.example.domain.model.StrategyConfigMode
 import com.example.hardware.NfcTradeManager
 import com.example.hardware.NfcTradePayload
 import com.example.ui.AppScreen
 import com.example.ui.VoiceTraderUiState
 import com.example.ui.VoiceTraderViewModel
 import com.example.ui.components.AppleFloatingTabBar
+import com.example.ui.components.DepositQrBottomSheet
 import com.example.ui.components.DockTabItem
 import com.example.ui.components.FloatingInAppAlertBanner
 import com.example.ui.components.LiquidGlassBackground
+import com.example.ui.components.StrategyConfigBottomSheet
+import com.example.ui.components.WithdrawSolBottomSheet
 import com.example.ui.screens.ActivityDrawerScreen
 import com.example.ui.screens.ChatBoxScreen
 import com.example.ui.screens.ExecutionBottomSheet
@@ -124,9 +128,7 @@ class MainActivity : FragmentActivity() {
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) { results ->
                 viewModel.onAudioPermissionUpdated()
-                if (results[Manifest.permission.RECORD_AUDIO] == true &&
-                    (state.walletSession.isConnected || state.hasSkippedWalletGate)
-                ) {
+                if (results[Manifest.permission.RECORD_AUDIO] == true && state.activeScreen == AppScreen.VOICE_ORB) {
                     viewModel.openVoiceStage(autoListen = true)
                 }
             }
@@ -245,7 +247,17 @@ class MainActivity : FragmentActivity() {
                         onDismissAlertBanner = viewModel::dismissAlertBanner,
                         onConnectAndBrief = { viewModel.openPostConnectBriefingOrConnect(activityResultSender) },
                         onOpenAiConversationFromSheet = viewModel::pauseExecutionSheetForAiChat,
-                        onResumeStagedSwap = viewModel::resumeExecutionSheet
+                        onResumeStagedSwap = viewModel::resumeExecutionSheet,
+                        onOpenDeposit = { viewModel.openDepositSheet(activityResultSender) },
+                        onCloseDeposit = viewModel::closeDepositSheet,
+                        onOpenWithdraw = { viewModel.openWithdrawSheet(activityResultSender) },
+                        onCloseWithdraw = viewModel::closeWithdrawSheet,
+                        onRefreshPortfolioBalance = viewModel::refreshPortfolioBalance,
+                        onSubmitWithdraw = { recipient, solAmt ->
+                            viewModel.submitWithdrawSol(this@MainActivity, activityResultSender, recipient, solAmt)
+                        },
+                        onOpenStrategyConfig = viewModel::openStrategyConfigSheet,
+                        onCloseStrategyConfig = viewModel::closeStrategyConfigSheet
                     )
                 }
             }
@@ -388,7 +400,15 @@ private fun VoiceTraderAppShell(
     onDismissAlertBanner: () -> Unit,
     onConnectAndBrief: () -> Unit,
     onOpenAiConversationFromSheet: () -> Unit,
-    onResumeStagedSwap: () -> Unit
+    onResumeStagedSwap: () -> Unit,
+    onOpenDeposit: () -> Unit,
+    onCloseDeposit: () -> Unit,
+    onOpenWithdraw: () -> Unit,
+    onCloseWithdraw: () -> Unit,
+    onRefreshPortfolioBalance: () -> Unit,
+    onSubmitWithdraw: (String, Double) -> Unit,
+    onOpenStrategyConfig: (StrategyConfigMode) -> Unit,
+    onCloseStrategyConfig: () -> Unit
 ) {
     if (state.isScannerOpen) {
         BackHandler { onCloseScanner() }
@@ -405,9 +425,8 @@ private fun VoiceTraderAppShell(
         return
     }
 
-    val isWalletGateActive = state.activeScreen == AppScreen.WALLET_CONNECT_GATE ||
-        (state.hasCheckedSavedSession && !state.walletSession.isConnected && !state.hasSkippedWalletGate)
-    val effectiveScreen = if (isWalletGateActive) AppScreen.WALLET_CONNECT_GATE else state.activeScreen
+    val isWalletGateActive = state.activeScreen == AppScreen.WALLET_CONNECT_GATE
+    val effectiveScreen = state.activeScreen
 
     if (!isWalletGateActive && effectiveScreen != AppScreen.HOME) {
         BackHandler {
@@ -502,7 +521,12 @@ private fun VoiceTraderAppShell(
                                     onSubmitPrompt = { prompt -> onSubmitCommand(prompt, true) },
                                     onOpenScanner = onOpenScanner,
                                     onConnectAndBrief = onConnectAndBrief,
-                                    onQuickTradeToken = { token -> onStageSwapDirect(token, 10.0) }
+                                    onQuickTradeToken = { token -> onStageSwapDirect(token, 10.0) },
+                                    onConnectWallet = onConnectWallet,
+                                    onDeposit = onOpenDeposit,
+                                    onWithdraw = onOpenWithdraw,
+                                    onRefreshBalance = onRefreshPortfolioBalance,
+                                    onOpenStrategyConfig = onOpenStrategyConfig
                                 )
                                 AppScreen.VOICE_ORB -> VoiceOrbStageScreen(
                                     state = state,
@@ -512,7 +536,8 @@ private fun VoiceTraderAppShell(
                                     onOpenChatBox = onOpenChatBox,
                                     onToggleInlineInput = onToggleVoiceInlineInput,
                                     onSubmitTextFallback = { prompt -> onSubmitCommand(prompt, false) },
-                                    onToggleWakeWord = onToggleWakeWord
+                                    onToggleWakeWord = onToggleWakeWord,
+                                    onOpenStrategyConfig = onOpenStrategyConfig
                                 )
                                 AppScreen.CHAT_BOX -> ChatBoxScreen(
                                     state = state,
@@ -611,6 +636,43 @@ private fun VoiceTraderAppShell(
             guardrails = state.guardrails,
             biometricThresholdUsd = state.guardrails.biometricThresholdUsd,
             onOpenAiConversation = onOpenAiConversationFromSheet
+        )
+    }
+
+    if (state.isDepositSheetOpen && state.walletSession.publicKeyBase58 != null) {
+        DepositQrBottomSheet(
+            publicKeyBase58 = state.walletSession.publicKeyBase58,
+            shortAddress = state.walletSession.shortAddress,
+            walletLabel = state.walletSession.walletLabel,
+            onDismiss = onCloseDeposit
+        )
+    }
+
+    if (state.isWithdrawSheetOpen && state.walletSession.isConnected) {
+        WithdrawSolBottomSheet(
+            state = state,
+            onOpenScanner = onOpenScanner,
+            onSubmitWithdraw = onSubmitWithdraw,
+            onDismiss = onCloseWithdraw
+        )
+    }
+
+    if (state.isStrategySheetOpen) {
+        StrategyConfigBottomSheet(
+            state = state,
+            onCreateDca = onCreateQuickDca,
+            onCreateTakeProfit = onCreateQuickTakeProfit,
+            onToggleStrategy = onToggleStrategy,
+            onDeleteStrategy = onDeleteStrategy,
+            onExecuteStrategyNow = { strategy ->
+                onCloseStrategyConfig()
+                onExecuteStrategyNow(strategy)
+            },
+            onTriggerVoiceCommand = { spokenCmd ->
+                onCloseStrategyConfig()
+                onSubmitCommand(spokenCmd, false)
+            },
+            onDismiss = onCloseStrategyConfig
         )
     }
 }

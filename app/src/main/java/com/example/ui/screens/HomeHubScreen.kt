@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.intelligence.SolanaTradingIntelligence
 import com.example.domain.model.GuardrailConfig
+import com.example.domain.model.StrategyConfigMode
 import com.example.domain.model.TokenMarketSnapshot
 import com.example.domain.model.WhaleRadarEntry
 import com.example.ui.AppScreen
@@ -77,6 +78,7 @@ import com.example.ui.components.Apple3DIconBadge
 import com.example.ui.components.CoinGeckoAttributionBadge
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
+import com.example.ui.components.PortfolioHeroCard
 import com.example.ui.components.RugPullShieldBadge
 import com.example.ui.theme.CoinGeckoGreen
 import com.example.ui.theme.EmberDeep
@@ -105,6 +107,11 @@ fun HomeHubScreen(
     onOpenScanner: () -> Unit,
     onConnectAndBrief: () -> Unit = {},
     onQuickTradeToken: (TokenMarketSnapshot) -> Unit = {},
+    onConnectWallet: () -> Unit = {},
+    onDeposit: () -> Unit = {},
+    onWithdraw: () -> Unit = {},
+    onRefreshBalance: () -> Unit = {},
+    onOpenStrategyConfig: (StrategyConfigMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
@@ -125,6 +132,12 @@ fun HomeHubScreen(
             iconRes = R.drawable.ic_3d_ai_spark,
             glowColor = OrbViolet,
             onClick = { onSubmitPrompt("How are AI and DePIN tokens performing today?") }
+        ),
+        HomeQuickCard(
+            title = "Smart Voice DCA & Take-Profit",
+            iconRes = R.drawable.ic_3d_strategy_auto,
+            glowColor = OrbViolet,
+            onClick = { onOpenStrategyConfig(StrategyConfigMode.DCA) }
         ),
         HomeQuickCard(
             title = "Arm conditional price watcher",
@@ -333,76 +346,16 @@ fun HomeHubScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // VoiceTrader App Purpose & Connect -> Conversational Check-In Card
-            val overviewCta = when {
-                !state.walletSession.isConnected -> "Connect Wallet & Start AI Chat"
-                !state.hasPostConnectAiConversation -> "Chat with AI Before Trading"
-                else -> "Open Live AI Trade Desk"
-            }
-            LiquidGlassCard(
-                shape = RoundedCornerShape(24.dp),
-                elevated = true,
-                cornerGlow = if (state.walletSession.isConnected) SolanaMint else EmberOrange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("app_overview_card")
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Apple3DIconBadge(
-                            iconRes = R.drawable.ic_3d_shield_guard,
-                            contentDescription = "VoiceTrader Solana AI",
-                            containerSize = 40.dp,
-                            iconSize = 24.dp,
-                            glowColor = if (state.walletSession.isConnected) SolanaMint else EmberOrange
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "VoiceTrader AI Terminal",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = tokens.textPrimary
-                            )
-                            Text(
-                                text = "Analyze live CoinGecko Solana markets, converse with Gemini AI, and sign Jupiter swaps with Seed Vault protection.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = tokens.textSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Button(
-                        onClick = onConnectAndBrief,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (state.walletSession.isConnected && state.hasPostConnectAiConversation) {
-                                SolanaMint.copy(alpha = 0.20f)
-                            } else {
-                                EmberOrange
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                            .testTag("connect_and_converse_button")
-                    ) {
-                        Text(
-                            text = overviewCta,
-                            color = if (state.walletSession.isConnected && state.hasPostConnectAiConversation) {
-                                SolanaMint
-                            } else {
-                                Color.White
-                            },
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
+            // Stock-Manager Portfolio Balance Hero ($0.00 USDC until MWA Connect -> Live Mainnet SOL in USDC)
+            PortfolioHeroCard(
+                state = state,
+                onConnectWallet = onConnectWallet,
+                onDeposit = onDeposit,
+                onWithdraw = onWithdraw,
+                onRefreshBalance = onRefreshBalance,
+                onManageWallet = { onNavigate(AppScreen.WALLET_SETTINGS) },
+                onOpenStrategyConfig = onOpenStrategyConfig
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -675,12 +628,39 @@ fun HomeHubScreen(
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = state.activeAiModel?.replace("gemini-", "Gemini ") ?: "Gemini 4 • Chat",
+                                        text = state.activeAiModel?.replace("gemini-", "Gemini ") ?: "Gemini 4",
                                         style = MaterialTheme.typography.labelMedium,
+                                        color = tokens.textPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            LiquidGlassPill(
+                                accentColor = OrbViolet,
+                                onClick = { onOpenStrategyConfig(StrategyConfigMode.DCA) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_composer_strategy_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(R.drawable.ic_3d_strategy_auto),
+                                        contentDescription = "Configure Smart DCA & Take-Profit",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "DCA/TP",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
                                         color = tokens.textPrimary,
                                         maxLines = 1
                                     )

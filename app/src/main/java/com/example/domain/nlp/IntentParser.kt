@@ -91,6 +91,31 @@ object IntentParser {
             )
         }
 
+        if (lower in setOf(
+                "configure dca",
+                "setup dca",
+                "set up dca",
+                "open dca",
+                "smart dca",
+                "smart voice dca",
+                "configure take profit",
+                "setup take profit",
+                "set up take profit",
+                "auto take profit",
+                "configure strategy",
+                "open strategy",
+                "dca and take profit"
+            )
+        ) {
+            val isTp = lower.contains("take profit") || lower.contains("tp")
+            return VoiceIntent(
+                intentType = IntentType.OPEN_STRATEGY_CONFIG,
+                action = if (isTp) TradeAction.SELL else TradeAction.BUY,
+                targetQuery = if (isTp) "TAKE_PROFIT" else "DCA",
+                rawTranscript = rawInput
+            )
+        }
+
         if (lower.contains("portfolio health") || lower == "rebalance" || lower == "rebalance portfolio" || lower == "check my portfolio") {
             return VoiceIntent(
                 intentType = IntentType.PORTFOLIO_HEALTH,

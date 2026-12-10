@@ -7,6 +7,8 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.StrategyOrderEntity
 import com.example.data.repository.MarketRepository
@@ -29,16 +32,21 @@ import com.example.domain.model.InAppAlertEvent
 import com.example.domain.model.IntentType
 import com.example.domain.model.RiskTier
 import com.example.domain.model.StagedSwapQuote
+import com.example.domain.model.StrategyConfigMode
 import com.example.domain.model.TokenMarketSnapshot
 import com.example.domain.model.VoiceIntent
 import com.example.domain.model.WalletSessionState
 import com.example.domain.nlp.IntentParser
 import com.example.domain.nlp.WakeWordMatcher
+import com.example.solana.SolanaTransferBuilder
 import com.example.ui.AppScreen
 import com.example.ui.VoiceTraderUiState
 import com.example.ui.components.AppleFloatingTabBar
+import com.example.ui.components.DepositQrBottomSheet
 import com.example.ui.components.DockTabItem
 import com.example.ui.components.FloatingInAppAlertBanner
+import com.example.ui.components.StrategyConfigBottomSheet
+import com.example.ui.components.WithdrawSolBottomSheet
 import com.example.ui.screens.ActivityDrawerScreen
 import com.example.ui.screens.ChatBoxScreen
 import com.example.ui.screens.ExecutionBottomSheet
@@ -218,8 +226,10 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `home hub displays app overview and tradeable analysis carousel with live items`() {
+    fun `home hub displays portfolio hero at zero usdc when disconnected and tradeable carousel`() {
         var connectClicked = false
+        var depositClicked = false
+        var withdrawClicked = false
         var analyzedPrompt = ""
         var quickTradedSymbol = ""
         val bonk = TokenMarketSnapshot(
@@ -242,21 +252,164 @@ class ExampleRobolectricTest {
                     onOpenTokenDetail = {},
                     onSubmitPrompt = { analyzedPrompt = it },
                     onOpenScanner = {},
-                    onConnectAndBrief = { connectClicked = true },
-                    onQuickTradeToken = { quickTradedSymbol = it.symbol }
+                    onQuickTradeToken = { quickTradedSymbol = it.symbol },
+                    onConnectWallet = { connectClicked = true },
+                    onDeposit = { depositClicked = true },
+                    onWithdraw = { withdrawClicked = true }
                 )
             }
         }
-        composeRule.onNodeWithTag("app_overview_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("VoiceTrader AI Terminal").assertIsDisplayed()
-        composeRule.onNodeWithTag("connect_and_converse_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("portfolio_hero_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("MAINNET PORTFOLIO").assertIsDisplayed()
+        composeRule.onNodeWithText("$0.00").assertIsDisplayed()
+        composeRule.onNodeWithText("USDC").assertIsDisplayed()
+        composeRule.onNodeWithTag("portfolio_connect_wallet_button").performScrollTo().performClick()
         assertTrue(connectClicked)
+        composeRule.onNodeWithTag("portfolio_deposit_button").performScrollTo().performClick()
+        assertTrue(depositClicked)
+        composeRule.onNodeWithTag("portfolio_withdraw_button").performScrollTo().performClick()
+        assertTrue(withdrawClicked)
 
         composeRule.onNodeWithTag("tradeable_analysis_carousel").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("carousel_analyze_BONK").performScrollTo().performClick()
         assertTrue(analyzedPrompt.contains("BONK"))
         composeRule.onNodeWithTag("carousel_swap_BONK").performScrollTo().performClick()
         assertEquals("BONK", quickTradedSymbol)
+    }
+
+    @Test
+    fun `portfolio hero card displays live mainnet sol valued in usdc when connected`() {
+        val sol = TokenMarketSnapshot(
+            symbol = "SOL",
+            name = "Solana",
+            mintAddress = "So11111111111111111111111111111111111111112",
+            priceUsd = 150.0,
+            priceChange24h = 4.2,
+            reserveInUsd = 25_000_000.0,
+            volume24hUsd = 5_000_000.0
+        )
+        val connectedState = VoiceTraderUiState(
+            walletSession = WalletSessionState(
+                isConnected = true,
+                publicKeyBase58 = "So11111111111111111111111111111111111111112",
+                shortAddress = "So11...1112",
+                solBalance = 2.5
+            ),
+            corePrices = listOf(sol)
+        )
+        assertEquals(375.0, connectedState.portfolioUsdcEquivalent, 0.001)
+
+        composeRule.setContent {
+            VoiceTraderTheme {
+                HomeHubScreen(
+                    state = connectedState,
+                    onOpenVoiceOrb = {},
+                    onOpenChatBox = {},
+                    onNavigate = {},
+                    onOpenTokenDetail = {},
+                    onSubmitPrompt = {},
+                    onOpenScanner = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("portfolio_usdc_balance").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("$375.00").assertIsDisplayed()
+        composeRule.onNodeWithTag("portfolio_sol_subtext").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("2.5000 SOL Mainnet").assertIsDisplayed()
+    }
+
+    @Test
+    fun `deposit qr sheet displays mainnet address and copy button`() {
+        val address = "So11111111111111111111111111111111111111112"
+        composeRule.setContent {
+            VoiceTraderTheme {
+                DepositQrBottomSheet(
+                    publicKeyBase58 = address,
+                    shortAddress = "So11...1112",
+                    walletLabel = "Phantom",
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("deposit_qr_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("deposit_address_text").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(address).assertIsDisplayed()
+        composeRule.onNodeWithTag("deposit_copy_address_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Address Copied").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `withdraw sol sheet validates recipient address and fee-safe amount`() {
+        var submittedRecipient = ""
+        var submittedSol = 0.0
+        val sol = TokenMarketSnapshot(
+            symbol = "SOL",
+            name = "Solana",
+            mintAddress = "So11111111111111111111111111111111111111112",
+            priceUsd = 150.0,
+            priceChange24h = 2.0,
+            reserveInUsd = 20_000_000.0,
+            volume24hUsd = 4_000_000.0
+        )
+        val state = VoiceTraderUiState(
+            walletSession = WalletSessionState(
+                isConnected = true,
+                publicKeyBase58 = "So11111111111111111111111111111111111111112",
+                shortAddress = "So11...1112",
+                solBalance = 1.5
+            ),
+            corePrices = listOf(sol)
+        )
+        composeRule.setContent {
+            VoiceTraderTheme {
+                WithdrawSolBottomSheet(
+                    state = state,
+                    onOpenScanner = {},
+                    onSubmitWithdraw = { recipient, amt ->
+                        submittedRecipient = recipient
+                        submittedSol = amt
+                    },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("withdraw_sol_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("withdraw_confirm_send_button").assertIsNotEnabled()
+
+        val validDest = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+        composeRule.onNodeWithTag("withdraw_recipient_input").performTextInput(validDest)
+        composeRule.onNodeWithTag("withdraw_amount_input").performTextInput("0.5")
+
+        composeRule.onNodeWithTag("withdraw_confirm_send_button").assertIsEnabled().performClick()
+        assertEquals(validDest, submittedRecipient)
+        assertEquals(0.5, submittedSol, 0.0001)
+    }
+
+    @Test
+    fun `solana transfer builder encodes legacy system transfer transaction`() {
+        val sender = "So11111111111111111111111111111111111111112"
+        val recipient = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+        val blockhash = "11111111111111111111111111111111"
+
+        assertTrue(SolanaTransferBuilder.isValidSolanaPublicKey(sender))
+        assertFalse(SolanaTransferBuilder.isValidSolanaPublicKey("invalid-address"))
+
+        val txBytes = SolanaTransferBuilder.buildSolTransferBytes(
+            senderBase58 = sender,
+            recipientBase58 = recipient,
+            lamports = 500_000_000L,
+            recentBlockhashBase58 = blockhash
+        )
+        // Compact sig count (1) + 64-byte empty sig + header [1, 0, 1] + key count (3) + 3*32 keys + 32 blockhash + ix count (1) + ix (1+1+2+1+12)
+        assertEquals(1 + 64 + 3 + 1 + 96 + 32 + 1 + 17, txBytes.size)
+        assertEquals(1.toByte(), txBytes[0])
+        assertEquals(1.toByte(), txBytes[65])
+        assertEquals(0.toByte(), txBytes[66])
+        assertEquals(1.toByte(), txBytes[67])
+        assertEquals(3.toByte(), txBytes[68])
     }
 
     private fun sampleStagedQuote(): StagedSwapQuote {
@@ -657,5 +810,142 @@ class ExampleRobolectricTest {
         }
         composeRule.onNodeWithTag("wake_word_toggle_pill").assertIsDisplayed().performClick()
         assertTrue(toggledWake)
+    }
+
+    @Test
+    fun `intent parser routes configure dca and auto take profit phrases to strategy configurator`() {
+        val openDca = IntentParser.parseFastPath("Configure DCA", null)
+        assertEquals(IntentType.OPEN_STRATEGY_CONFIG, openDca?.intentType)
+        assertEquals("DCA", openDca?.targetQuery)
+
+        val openTp = IntentParser.parseFastPath("Auto take profit", null)
+        assertEquals(IntentType.OPEN_STRATEGY_CONFIG, openTp?.intentType)
+        assertEquals("TAKE_PROFIT", openTp?.targetQuery)
+    }
+
+    @Test
+    fun `portfolio and voice command hub expose direct dca and take profit configuration entry points`() {
+        var portfolioOpenedMode: StrategyConfigMode? = null
+        composeRule.setContent {
+            VoiceTraderTheme {
+                HomeHubScreen(
+                    state = VoiceTraderUiState(),
+                    onOpenVoiceOrb = {},
+                    onOpenChatBox = {},
+                    onNavigate = {},
+                    onOpenTokenDetail = {},
+                    onSubmitPrompt = {},
+                    onOpenScanner = {},
+                    onOpenStrategyConfig = { portfolioOpenedMode = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("portfolio_strategy_dca_button").performScrollTo().performClick()
+        assertEquals(StrategyConfigMode.DCA, portfolioOpenedMode)
+
+        composeRule.onNodeWithTag("portfolio_strategy_tp_button").performScrollTo().performClick()
+        assertEquals(StrategyConfigMode.TAKE_PROFIT, portfolioOpenedMode)
+
+        portfolioOpenedMode = null
+        composeRule.onNodeWithTag("home_composer_strategy_button").performClick()
+        assertEquals(StrategyConfigMode.DCA, portfolioOpenedMode)
+    }
+
+    @Test
+    fun `voice orb stage exposes direct strategy configurator pill and quick voice presets`() {
+        var strategyOpened = false
+        var submittedVoiceCommand = ""
+        composeRule.setContent {
+            VoiceTraderTheme {
+                VoiceOrbStageScreen(
+                    state = VoiceTraderUiState(),
+                    onClose = {},
+                    onToggleVoice = {},
+                    onStopSpeaking = {},
+                    onOpenChatBox = {},
+                    onToggleInlineInput = {},
+                    onSubmitTextFallback = { submittedVoiceCommand = it },
+                    onOpenStrategyConfig = { strategyOpened = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("voice_stage_strategy_button").assertIsDisplayed().performClick()
+        assertTrue(strategyOpened)
+
+        composeRule.onNodeWithTag("voice_quick_tp_pill").assertIsDisplayed().performClick()
+        assertEquals("Take profit on SOL at +25%", submittedVoiceCommand)
+    }
+
+    @Test
+    fun `strategy config bottom sheet arms smart dca and auto take profit rules`() {
+        var dcaSymbol = ""
+        var dcaAmount = 0.0
+        var dcaInterval = 0
+        var tpSymbol = ""
+        var tpGain = 0.0
+        var tpAmount = 0.0
+        var voicedCommand = ""
+
+        val jup = TokenMarketSnapshot(
+            symbol = "JUP",
+            name = "Jupiter",
+            mintAddress = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+            priceUsd = 1.25,
+            priceChange24h = 5.4,
+            reserveInUsd = 10_000_000.0,
+            volume24hUsd = 3_000_000.0
+        )
+
+        composeRule.setContent {
+            VoiceTraderTheme {
+                StrategyConfigBottomSheet(
+                    state = VoiceTraderUiState(
+                        corePrices = listOf(jup),
+                        strategySheetMode = StrategyConfigMode.DCA
+                    ),
+                    onCreateDca = { sym, amt, hrs ->
+                        dcaSymbol = sym
+                        dcaAmount = amt
+                        dcaInterval = hrs
+                    },
+                    onCreateTakeProfit = { sym, gain, amt ->
+                        tpSymbol = sym
+                        tpGain = gain
+                        tpAmount = amt
+                    },
+                    onToggleStrategy = { _, _ -> },
+                    onDeleteStrategy = {},
+                    onExecuteStrategyNow = {},
+                    onTriggerVoiceCommand = { voicedCommand = it },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("strategy_config_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("strategy_token_pill_JUP").performScrollTo().performClick()
+        composeRule.onNodeWithTag("strategy_amount_preset_50").performScrollTo().performClick()
+        composeRule.onNodeWithTag("strategy_cadence_daily").performScrollTo().performClick()
+        composeRule.onNodeWithTag("strategy_arm_button").performScrollTo().performClick()
+
+        assertEquals("JUP", dcaSymbol)
+        assertEquals(50.0, dcaAmount, 0.01)
+        assertEquals(24, dcaInterval)
+
+        // Switch to Auto Take-Profit tab and arm +50% Take-Profit
+        composeRule.onNodeWithTag("strategy_mode_tp_pill").performScrollTo().performClick()
+        composeRule.onNodeWithTag("strategy_gain_preset_50").performScrollTo().performClick()
+        composeRule.onNodeWithTag("strategy_arm_button").performScrollTo().performClick()
+
+        assertEquals("JUP", tpSymbol)
+        assertEquals(50.0, tpGain, 0.01)
+        assertEquals(50.0, tpAmount, 0.01)
+
+        // Trigger voice handoff
+        composeRule.onNodeWithTag("strategy_voice_trigger_button").performScrollTo().performClick()
+        assertEquals("Take profit on JUP at +50%", voicedCommand)
     }
 }
