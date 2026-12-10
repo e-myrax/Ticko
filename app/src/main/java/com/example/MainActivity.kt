@@ -87,6 +87,7 @@ import com.example.ui.screens.OhlcvSparkline
 import com.example.ui.screens.ScannerOverlay
 import com.example.ui.screens.TokenDetailScreen
 import com.example.ui.screens.VoiceOrbStageScreen
+import com.example.ui.screens.WalletConnectGateScreen
 import com.example.ui.screens.WalletSettingsScreen
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.OledBlack
@@ -122,7 +123,10 @@ class MainActivity : FragmentActivity() {
             val permissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) { results ->
-                if (results[Manifest.permission.RECORD_AUDIO] == true) {
+                viewModel.onAudioPermissionUpdated()
+                if (results[Manifest.permission.RECORD_AUDIO] == true &&
+                    (state.walletSession.isConnected || state.hasSkippedWalletGate)
+                ) {
                     viewModel.openVoiceStage(autoListen = true)
                 }
             }
@@ -133,6 +137,8 @@ class MainActivity : FragmentActivity() {
                     != PackageManager.PERMISSION_GRANTED
                 ) {
                     missing.add(Manifest.permission.RECORD_AUDIO)
+                } else {
+                    viewModel.onAudioPermissionUpdated()
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS)
@@ -233,6 +239,8 @@ class MainActivity : FragmentActivity() {
                         },
                         onToggleSoundCues = viewModel::setSoundCuesEnabled,
                         onTestAudioCue = viewModel::testAudioCue,
+                        onToggleWakeWord = viewModel::setWakeWordEnabled,
+                        onSkipWallet = viewModel::skipWalletGateForDev,
                         onActAlertBanner = viewModel::actOnAlertBanner,
                         onDismissAlertBanner = viewModel::dismissAlertBanner,
                         onConnectAndBrief = { viewModel.openPostConnectBriefingOrConnect(activityResultSender) },
@@ -318,9 +326,13 @@ class MainActivity : FragmentActivity() {
             if (autoListen) {
                 toggleOrStartVoiceWithPermissionCheck()
             } else if (!symbol.isNullOrBlank() && autoStage && !amount.isNullOrBlank()) {
-                viewModel.submitCommand("Buy $$amount of $symbol", routeToChatIfFromHome = false)
+                viewModel.queueOrExecuteDeepLinkSwap("Buy $$amount of $symbol")
             } else if (!symbol.isNullOrBlank()) {
-                viewModel.openTokenDetailByQuery(symbol)
+                if (viewModel.uiState.value.walletSession.isConnected) {
+                    viewModel.openTokenDetailByQuery(symbol)
+                } else {
+                    viewModel.queueOrExecuteDeepLinkSwap("Analyze $symbol on Solana")
+                }
             }
         }
         nfcTradeManager.handleNfcLaunchIntent(intent) { payload ->
@@ -370,6 +382,8 @@ private fun VoiceTraderAppShell(
     onExecuteRebalance: (RebalanceSuggestion) -> Unit,
     onToggleSoundCues: (Boolean) -> Unit,
     onTestAudioCue: () -> Unit,
+    onToggleWakeWord: (Boolean) -> Unit,
+    onSkipWallet: () -> Unit,
     onActAlertBanner: (InAppAlertEvent) -> Unit,
     onDismissAlertBanner: () -> Unit,
     onConnectAndBrief: () -> Unit,
@@ -391,9 +405,13 @@ private fun VoiceTraderAppShell(
         return
     }
 
-    if (state.activeScreen != AppScreen.HOME) {
+    val isWalletGateActive = state.activeScreen == AppScreen.WALLET_CONNECT_GATE ||
+        (state.hasCheckedSavedSession && !state.walletSession.isConnected && !state.hasSkippedWalletGate)
+    val effectiveScreen = if (isWalletGateActive) AppScreen.WALLET_CONNECT_GATE else state.activeScreen
+
+    if (!isWalletGateActive && effectiveScreen != AppScreen.HOME) {
         BackHandler {
-            if (state.activeScreen == AppScreen.VOICE_ORB) {
+            if (effectiveScreen == AppScreen.VOICE_ORB) {
                 onCloseVoiceOrChat()
             } else {
                 onNavigateBack()
@@ -408,7 +426,7 @@ private fun VoiceTraderAppShell(
         DockTabItem(AppScreen.WATCHERS_ACTIVITY, "Activity", Icons.Rounded.BarChart),
         DockTabItem(AppScreen.WALLET_SETTINGS, "Wallet", Icons.Rounded.Settings)
     )
-    val showPrimaryNav = state.activeScreen in setOf(
+    val showPrimaryNav = !isWalletGateActive && effectiveScreen in setOf(
         AppScreen.HOME,
         AppScreen.MARKETS,
         AppScreen.WATCHERS_ACTIVITY,
@@ -416,7 +434,7 @@ private fun VoiceTraderAppShell(
     )
 
     LiquidGlassBackground(
-        focusOrbGlow = state.activeScreen == AppScreen.VOICE_ORB,
+        focusOrbGlow = effectiveScreen == AppScreen.VOICE_ORB || effectiveScreen == AppScreen.WALLET_CONNECT_GATE,
         modifier = Modifier.fillMaxSize()
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -462,7 +480,7 @@ private fun VoiceTraderAppShell(
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                         AnimatedContent(
-                            targetState = state.activeScreen,
+                            targetState = effectiveScreen,
                             transitionSpec = {
                                 (fadeIn(tween(220)) + scaleIn(initialScale = 0.97f, animationSpec = tween(220))) togetherWith
                                     fadeOut(tween(150))
@@ -470,6 +488,11 @@ private fun VoiceTraderAppShell(
                             label = "screenTransition"
                         ) { targetScreen ->
                             when (targetScreen) {
+                                AppScreen.WALLET_CONNECT_GATE -> WalletConnectGateScreen(
+                                    state = state,
+                                    onConnectWallet = onConnectWallet,
+                                    onSkipWallet = onSkipWallet
+                                )
                                 AppScreen.HOME -> HomeHubScreen(
                                     state = state,
                                     onOpenVoiceOrb = onOpenVoiceOrb,
@@ -488,7 +511,8 @@ private fun VoiceTraderAppShell(
                                     onStopSpeaking = onStopSpeaking,
                                     onOpenChatBox = onOpenChatBox,
                                     onToggleInlineInput = onToggleVoiceInlineInput,
-                                    onSubmitTextFallback = { prompt -> onSubmitCommand(prompt, false) }
+                                    onSubmitTextFallback = { prompt -> onSubmitCommand(prompt, false) },
+                                    onToggleWakeWord = onToggleWakeWord
                                 )
                                 AppScreen.CHAT_BOX -> ChatBoxScreen(
                                     state = state,
@@ -543,7 +567,8 @@ private fun VoiceTraderAppShell(
                                     onToggleGlassMode = onToggleGlassMode,
                                     onOpenScanner = onOpenScanner,
                                     onToggleSoundCues = onToggleSoundCues,
-                                    onTestAudioCue = onTestAudioCue
+                                    onTestAudioCue = onTestAudioCue,
+                                    onToggleWakeWord = onToggleWakeWord
                                 )
                             }
                         }

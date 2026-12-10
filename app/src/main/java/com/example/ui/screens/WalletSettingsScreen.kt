@@ -66,6 +66,7 @@ fun WalletSettingsScreen(
     onOpenScanner: () -> Unit,
     onToggleSoundCues: (Boolean) -> Unit = {},
     onTestAudioCue: () -> Unit = {},
+    onToggleWakeWord: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
@@ -387,6 +388,31 @@ fun WalletSettingsScreen(
                             onCheckedChange = onToggleSoundCues,
                             colors = SwitchDefaults.colors(checkedThumbColor = SolanaMint),
                             modifier = Modifier.testTag("toggle_sound_cues_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Hands-Free Wake Word (\"Hello\" / \"Ticko\")",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = tokens.textPrimary
+                            )
+                            Text(
+                                text = "Listen continuously for \"Hello\" or \"Ticko\" to trigger voice swaps",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = state.guardrails.wakeWordEnabled,
+                            onCheckedChange = onToggleWakeWord,
+                            colors = SwitchDefaults.colors(checkedThumbColor = SolanaMint),
+                            modifier = Modifier.testTag("toggle_wake_word_switch")
                         )
                     }
 

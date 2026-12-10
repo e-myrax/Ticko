@@ -63,6 +63,7 @@ import com.example.domain.model.GuardrailConfig
 import com.example.domain.model.RiskTier
 import com.example.domain.model.TokenMarketSnapshot
 import com.example.ui.components.Apple3DIconBadge
+import com.example.ui.components.CoinGeckoAttributionBadge
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.RugPullShieldBadge
@@ -374,12 +375,19 @@ fun TokenDetailScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "ON-CHAIN TELEMETRY",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CoinGeckoGreen,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "ON-CHAIN TELEMETRY",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CoinGeckoGreen,
+                            fontWeight = FontWeight.Bold
+                        )
+                        CoinGeckoAttributionBadge(compact = true)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween

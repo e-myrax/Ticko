@@ -1,6 +1,6 @@
 {
-  "name": "VoiceTrader",
-  "description": "Eyes-free Solana Seeker voice trading terminal powered by CoinGecko, CoinGecko MCP, Jupiter Swap, and Mobile Wallet Adapter.",
+  "name": "Ticko",
+  "description": "Hands-free Solana Seeker voice & AI trading terminal powered by CoinGecko API, CoinGecko MCP, Jupiter Swap, and Mobile Wallet Adapter.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

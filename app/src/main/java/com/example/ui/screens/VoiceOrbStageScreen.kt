@@ -81,6 +81,7 @@ fun VoiceOrbStageScreen(
     onOpenChatBox: () -> Unit,
     onToggleInlineInput: () -> Unit,
     onSubmitTextFallback: (String) -> Unit,
+    onToggleWakeWord: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
@@ -100,7 +101,7 @@ fun VoiceOrbStageScreen(
                 .padding(horizontal = 20.dp, vertical = if (compactHeight) 6.dp else 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 1. Top Centered "× Close chat" Pill (Matches Mockup #2 Center Screen)
+            // 1. Top "× Close chat" Pill + Hands-Free Wake Word Pill
             Row(
                 modifier = Modifier
                     .widthIn(max = 560.dp)
@@ -115,7 +116,7 @@ fun VoiceOrbStageScreen(
                         .testTag("close_voice_stage_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -132,6 +133,29 @@ fun VoiceOrbStageScreen(
                             fontWeight = FontWeight.Medium
                         )
                     }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                val wakeOn = state.guardrails.wakeWordEnabled
+                LiquidGlassPill(
+                    accentColor = if (wakeOn) SolanaMint else null,
+                    onClick = { onToggleWakeWord(!wakeOn) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("wake_word_toggle_pill")
+                ) {
+                    Text(
+                        text = if (wakeOn) {
+                            if (state.isWakeWordArmed) "Wake: \"Hello\" / \"Ticko\" ON" else "Wake: \"Hello\" / \"Ticko\""
+                        } else {
+                            "Wake Word OFF"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (wakeOn) SolanaMint else tokens.textSecondary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
                 }
             }
 
@@ -151,13 +175,14 @@ fun VoiceOrbStageScreen(
 
             Spacer(modifier = Modifier.height(if (compactHeight) 8.dp else 14.dp))
 
-            // 3. Calm Status Line ("VoiceTrader is listening...")
+            // 3. Calm Status Line ("Ticko is listening...")
             val statusCaption = when {
-                state.isListening && state.usingOnDeviceStt -> "VoiceTrader is listening on NPU..."
-                state.isListening -> "VoiceTrader is listening..."
+                state.isListening && state.usingOnDeviceStt -> "Ticko is listening on NPU..."
+                state.isListening -> "Ticko is listening..."
                 state.isAiThinking -> "Thinking with CoinGecko MCP..."
-                state.isSpeaking -> "Gemini Voice is speaking..."
+                state.isSpeaking -> "Ticko Voice is speaking..."
                 !state.voiceHintMessage.isNullOrBlank() -> "Mic unavailable here — type or tap a suggestion below"
+                state.isWakeWordArmed || state.guardrails.wakeWordEnabled -> "Say \"Hello\" or \"Ticko\" hands-free, or tap the orb"
                 else -> "Tap the orb to speak or type below"
             }
             Text(

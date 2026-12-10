@@ -1,7 +1,9 @@
 package com.example.hardware
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -12,6 +14,8 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -20,6 +24,8 @@ import android.speech.tts.UtteranceProgressListener
 import android.support.v4.media.session.MediaSessionCompat
 import android.util.Log
 import android.view.KeyEvent
+import androidx.core.content.ContextCompat
+import com.example.domain.nlp.WakeWordMatcher
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.InlineDataPart
@@ -58,6 +64,7 @@ class AudioVoicePipeline(
 ) : TextToSpeech.OnInitListener {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val speechScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var speechJob: Job? = null
     private var activeAudioTrack: AudioTrack? = null
@@ -70,6 +77,9 @@ class AudioVoicePipeline(
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var mediaSession: MediaSessionCompat? = null
+
+    private var isPassiveWakeSession: Boolean = false
+    private var wakeRestartRunnable: Runnable? = null
 
     @OptIn(PublicPreviewAPI::class)
     private val geminiVoiceModel by lazy {
@@ -88,6 +98,12 @@ class AudioVoicePipeline(
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
+    private val _isWakeWordEnabled = MutableStateFlow(false)
+    val isWakeWordEnabled: StateFlow<Boolean> = _isWakeWordEnabled.asStateFlow()
+
+    private val _isWakeWordArmed = MutableStateFlow(false)
+    val isWakeWordArmed: StateFlow<Boolean> = _isWakeWordArmed.asStateFlow()
+
     private val _usingOnDeviceRecognizer = MutableStateFlow(false)
     val usingOnDeviceRecognizer: StateFlow<Boolean> = _usingOnDeviceRecognizer.asStateFlow()
 
@@ -100,10 +116,24 @@ class AudioVoicePipeline(
     private val _transcriptFlow = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val transcriptFlow: SharedFlow<String> = _transcriptFlow.asSharedFlow()
 
+    private val _wakeWordDetectedFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val wakeWordDetectedFlow: SharedFlow<String> = _wakeWordDetectedFlow.asSharedFlow()
+
     private val _speechErrors = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val speechErrors: SharedFlow<String> = _speechErrors.asSharedFlow()
 
     var isMutedByPrivacyShield: Boolean = false
+        set(value) {
+            field = value
+            if (value) {
+                cancelPendingWakeRestart()
+                if (isPassiveWakeSession) {
+                    stopListening()
+                }
+            } else if (_isWakeWordEnabled.value) {
+                scheduleWakeWordRestart(450L)
+            }
+        }
 
     fun setupMediaSessionPtt(onPttTriggered: () -> Unit) {
         if (mediaSession != null) return
@@ -142,12 +172,18 @@ class AudioVoicePipeline(
                 override fun onDone(utteranceId: String?) {
                     _isSpeaking.value = false
                     abandonAudioFocus()
+                    if (_isWakeWordEnabled.value && !isMutedByPrivacyShield) {
+                        scheduleWakeWordRestart(450L)
+                    }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     _isSpeaking.value = false
                     abandonAudioFocus()
+                    if (_isWakeWordEnabled.value && !isMutedByPrivacyShield) {
+                        scheduleWakeWordRestart(650L)
+                    }
                 }
             })
             fallbackTtsReady = true
@@ -168,99 +204,242 @@ class AudioVoicePipeline(
         }
     }
 
-    fun startListening() {
-        if (_isListening.value) return
-        stopSpeaking()
+    fun hasMicrophonePermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
-        val useOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-
-        _usingOnDeviceRecognizer.value = useOnDevice
-
-        speechRecognizer?.destroy()
-        speechRecognizer = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } else {
-            _speechErrors.tryEmit("Speech recognizer unavailable on this device. Use the command bar.")
+    fun setContinuousWakeWordEnabled(enabled: Boolean) {
+        _isWakeWordEnabled.value = enabled
+        if (!enabled) {
+            cancelPendingWakeRestart()
+            _isWakeWordArmed.value = false
+            if (isPassiveWakeSession) {
+                isPassiveWakeSession = false
+                mainHandler.post {
+                    runCatching { speechRecognizer?.stopListening() }
+                    runCatching { speechRecognizer?.cancel() }
+                }
+            }
             return
         }
 
-        speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                _isListening.value = true
-                _partialTranscript.value = ""
-                haptics.playListeningTick()
-            }
-
-            override fun onBeginningOfSpeech() {}
-
-            override fun onRmsChanged(rmsdB: Float) {
-                val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                _audioAmplitude.value = normalized
-            }
-
-            override fun onBufferReceived(buffer: ByteArray?) {}
-
-            override fun onEndOfSpeech() {
-                _audioAmplitude.value = 0f
-            }
-
-            override fun onError(error: Int) {
-                _isListening.value = false
-                _audioAmplitude.value = 0f
-                val message = when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch that — tap the orb or type to chat."
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required for voice trading."
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                        "Speech network unreachable. Try the command bar."
-                    else -> "Voice capture stopped (code $error)."
-                }
-                _speechErrors.tryEmit(message)
-            }
-
-            override fun onResults(results: Bundle?) {
-                _isListening.value = false
-                _audioAmplitude.value = 0f
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val best = matches?.firstOrNull()?.trim().orEmpty()
-                if (best.isNotEmpty()) {
-                    _partialTranscript.value = best
-                    _transcriptFlow.tryEmit(best)
-                }
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) {
-                val partial = partialResults
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                if (!partial.isNullOrEmpty()) {
-                    _partialTranscript.value = partial
-                }
-            }
-
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, useOnDevice)
+        if (!hasMicrophonePermission() || isMutedByPrivacyShield || _isSpeaking.value || _isListening.value) {
+            return
         }
-        runCatching {
-            speechRecognizer?.startListening(intent)
-        }.onFailure { err ->
-            Log.e(TAG, "startListening failed", err)
-            _isListening.value = false
-            _speechErrors.tryEmit("Unable to start microphone: ${err.localizedMessage}")
+        scheduleWakeWordRestart(250L)
+    }
+
+    private fun cancelPendingWakeRestart() {
+        wakeRestartRunnable?.let { mainHandler.removeCallbacks(it) }
+        wakeRestartRunnable = null
+    }
+
+    private fun scheduleWakeWordRestart(delayMs: Long) {
+        cancelPendingWakeRestart()
+        if (!_isWakeWordEnabled.value || !hasMicrophonePermission() || isMutedByPrivacyShield) return
+        val runnable = Runnable {
+            wakeRestartRunnable = null
+            if (_isWakeWordEnabled.value &&
+                hasMicrophonePermission() &&
+                !isMutedByPrivacyShield &&
+                !_isSpeaking.value &&
+                !_isListening.value &&
+                !_isWakeWordArmed.value
+            ) {
+                startRecognitionSession(passiveWakeWord = true)
+            }
+        }
+        wakeRestartRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    fun startListening() {
+        cancelPendingWakeRestart()
+        if (_isListening.value && !isPassiveWakeSession) return
+        stopSpeaking()
+        if (!hasMicrophonePermission()) {
+            _speechErrors.tryEmit("Microphone permission required for voice trading.")
+            return
+        }
+        startRecognitionSession(passiveWakeWord = false)
+    }
+
+    private fun startRecognitionSession(passiveWakeWord: Boolean) {
+        mainHandler.post {
+            if (passiveWakeWord && (!_isWakeWordEnabled.value || isMutedByPrivacyShield || _isSpeaking.value || _isListening.value)) {
+                return@post
+            }
+            isPassiveWakeSession = passiveWakeWord
+            if (passiveWakeWord) {
+                _isWakeWordArmed.value = true
+            } else {
+                _isWakeWordArmed.value = false
+            }
+
+            val useOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+
+            _usingOnDeviceRecognizer.value = useOnDevice
+
+            runCatching { speechRecognizer?.destroy() }
+            speechRecognizer = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            } else {
+                _isWakeWordArmed.value = false
+                if (!passiveWakeWord) {
+                    _speechErrors.tryEmit("Speech recognizer unavailable on this device. Use the command bar.")
+                } else {
+                    _isWakeWordEnabled.value = false
+                }
+                return@post
+            }
+
+            speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (passiveWakeWord) {
+                        _isWakeWordArmed.value = true
+                    } else {
+                        _isListening.value = true
+                        _partialTranscript.value = ""
+                        haptics.playListeningTick()
+                    }
+                }
+
+                override fun onBeginningOfSpeech() {}
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    if (!passiveWakeWord || _isListening.value) {
+                        _audioAmplitude.value = normalized
+                    }
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) {}
+
+                override fun onEndOfSpeech() {
+                    _audioAmplitude.value = 0f
+                }
+
+                override fun onError(error: Int) {
+                    _audioAmplitude.value = 0f
+                    if (passiveWakeWord) {
+                        _isWakeWordArmed.value = false
+                        isPassiveWakeSession = false
+                        when (error) {
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                                _isWakeWordEnabled.value = false
+                            }
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                            SpeechRecognizer.ERROR_NO_MATCH,
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                                scheduleWakeWordRestart(650L)
+                            }
+                            else -> {
+                                scheduleWakeWordRestart(1_400L)
+                            }
+                        }
+                        return
+                    }
+
+                    _isListening.value = false
+                    val message = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch that — tap the orb, say \"Ticko\", or type."
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required for voice trading."
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                            "Speech network unreachable. Try the command bar."
+                        else -> "Voice capture stopped (code $error)."
+                    }
+                    _speechErrors.tryEmit(message)
+                    if (_isWakeWordEnabled.value && !isMutedByPrivacyShield && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        scheduleWakeWordRestart(900L)
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    _audioAmplitude.value = 0f
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val best = matches?.firstOrNull()?.trim().orEmpty()
+
+                    if (passiveWakeWord) {
+                        _isWakeWordArmed.value = false
+                        isPassiveWakeSession = false
+                        val wake = WakeWordMatcher.match(best)
+                        if (wake.matched) {
+                            haptics.playListeningTick()
+                            _wakeWordDetectedFlow.tryEmit(wake.wakeWord ?: "Ticko")
+                            if (wake.trailingCommand.isNotBlank()) {
+                                _partialTranscript.value = wake.trailingCommand
+                                _transcriptFlow.tryEmit(wake.trailingCommand)
+                            } else {
+                                // Standalone "Hello" or "Ticko" heard -> open active command listening immediately
+                                startRecognitionSession(passiveWakeWord = false)
+                            }
+                        } else {
+                            scheduleWakeWordRestart(450L)
+                        }
+                        return
+                    }
+
+                    _isListening.value = false
+                    if (best.isNotEmpty()) {
+                        val stripped = WakeWordMatcher.match(best)
+                        val finalCommand = if (stripped.matched && stripped.trailingCommand.isNotBlank()) {
+                            stripped.trailingCommand
+                        } else {
+                            best
+                        }
+                        _partialTranscript.value = finalCommand
+                        _transcriptFlow.tryEmit(finalCommand)
+                    } else if (_isWakeWordEnabled.value && !isMutedByPrivacyShield) {
+                        scheduleWakeWordRestart(500L)
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                    if (!partial.isNullOrEmpty() && !passiveWakeWord) {
+                        _partialTranscript.value = partial
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toLanguageTag())
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, useOnDevice)
+            }
+            runCatching {
+                speechRecognizer?.startListening(intent)
+            }.onFailure { err ->
+                Log.e(TAG, "startListening failed", err)
+                _isListening.value = false
+                _isWakeWordArmed.value = false
+                isPassiveWakeSession = false
+                if (!passiveWakeWord) {
+                    _speechErrors.tryEmit("Unable to start microphone: ${err.localizedMessage}")
+                }
+            }
         }
     }
 
     fun stopListening() {
-        runCatching { speechRecognizer?.stopListening() }
+        cancelPendingWakeRestart()
+        isPassiveWakeSession = false
+        _isWakeWordArmed.value = false
+        mainHandler.post {
+            runCatching { speechRecognizer?.stopListening() }
+        }
         _isListening.value = false
         _audioAmplitude.value = 0f
     }
@@ -324,6 +503,9 @@ class AudioVoicePipeline(
                     _isSpeaking.value = false
                     _audioAmplitude.value = 0f
                     abandonAudioFocus()
+                    if (_isWakeWordEnabled.value && !isMutedByPrivacyShield) {
+                        scheduleWakeWordRestart(450L)
+                    }
                 }
             }
         }
@@ -481,9 +663,12 @@ class AudioVoicePipeline(
     }
 
     fun release() {
+        cancelPendingWakeRestart()
         stopSpeaking()
         speechScope.cancel()
-        speechRecognizer?.destroy()
+        mainHandler.post {
+            runCatching { speechRecognizer?.destroy() }
+        }
         speechRecognizer = null
         echoCanceler?.release()
         noiseSuppressor?.release()

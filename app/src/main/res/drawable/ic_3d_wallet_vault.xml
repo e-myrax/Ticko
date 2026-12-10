@@ -1,0 +1,57 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Ambient Ember & Mint glow shadow -->
+    <path android:pathData="M16,30.5C23.73,30.5 30,29.16 30,27.5C30,25.84 23.73,24.5 16,24.5C8.27,24.5 2,25.84 2,27.5C2,29.16 8.27,30.5 16,30.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="16" android:centerY="27.5" android:gradientRadius="14">
+                <item android:color="#66FF7A2F" android:offset="0.0" />
+                <item android:color="#00000000" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Rear Top Flap Layer -->
+    <path android:pathData="M5.5,5.5H23.5C25.16,5.5 26.5,6.84 26.5,8.5V11.5H4.5V6.5C4.5,5.95 4.95,5.5 5.5,5.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="5" android:startY="5" android:endX="26" android:endY="11">
+                <item android:color="#FF9B6DFF" android:offset="0.0" />
+                <item android:color="#FF55B6FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Main 3D Obsidian Wallet Body -->
+    <path android:pathData="M3.5,8.5H25.5C27.43,8.5 29,10.07 29,12V24C29,25.93 27.43,27.5 25.5,27.5H7C5.07,27.5 3.5,25.93 3.5,24V8.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="4" android:startY="8" android:endX="28" android:endY="27">
+                <item android:color="#FF2C344A" android:offset="0.0" />
+                <item android:color="#FF151924" android:offset="0.55" />
+                <item android:color="#FF090B10" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Glass Specular Top Rim -->
+    <path android:pathData="M4.2,9.2H25.5C27.05,9.2 28.3,10.45 28.3,12V13.2C28.3,11.35 27.05,10.1 25.5,10.1H4.2V9.2Z"
+        android:fillColor="#4DFFFFFF" />
+    <!-- 3D Ember Magnetic Clasp Plate -->
+    <path android:pathData="M19.5,14.5H29.5C30.05,14.5 30.5,14.95 30.5,15.5V20.5C30.5,21.05 30.05,21.5 29.5,21.5H19.5C17.57,21.5 16,19.93 16,18C16,16.07 17.57,14.5 19.5,14.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="16" android:startY="14" android:endX="30" android:endY="22">
+                <item android:color="#FFFFAE63" android:offset="0.0" />
+                <item android:color="#FFFF6D1F" android:offset="0.55" />
+                <item android:color="#FFC23B00" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Mint Biometric Stud inside Clasp -->
+    <path android:pathData="M19.8,19.6C20.68,19.6 21.4,18.88 21.4,18C21.4,17.12 20.68,16.4 19.8,16.4C18.92,16.4 18.2,17.12 18.2,18C18.2,18.88 18.92,19.6 19.8,19.6Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="19.3" android:centerY="17.5" android:gradientRadius="2.2">
+                <item android:color="#FF9CFFE0" android:offset="0.0" />
+                <item android:color="#FF14F195" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.StrategyOrderEntity
+import com.example.data.repository.MarketRepository
 import com.example.data.security.SecurityEnclaveManager
 import com.example.domain.intelligence.SolanaTradingIntelligence
 import com.example.domain.model.ConditionType
@@ -32,6 +33,7 @@ import com.example.domain.model.TokenMarketSnapshot
 import com.example.domain.model.VoiceIntent
 import com.example.domain.model.WalletSessionState
 import com.example.domain.nlp.IntentParser
+import com.example.domain.nlp.WakeWordMatcher
 import com.example.ui.AppScreen
 import com.example.ui.VoiceTraderUiState
 import com.example.ui.components.AppleFloatingTabBar
@@ -44,6 +46,7 @@ import com.example.ui.screens.HomeHubScreen
 import com.example.ui.screens.MarketsAndMcpScreen
 import com.example.ui.screens.TokenDetailScreen
 import com.example.ui.screens.VoiceOrbStageScreen
+import com.example.ui.screens.WalletConnectGateScreen
 import com.example.ui.screens.WalletSettingsScreen
 import com.example.ui.theme.VoiceTraderTheme
 import org.junit.Assert.assertEquals
@@ -67,7 +70,7 @@ class ExampleRobolectricTest {
     fun `read string from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("VoiceTrader", appName)
+        assertEquals("Ticko", appName)
     }
 
     @Test
@@ -577,5 +580,82 @@ class ExampleRobolectricTest {
         }
         composeRule.onNodeWithTag("biometric_policy_chip").assertIsDisplayed()
         composeRule.onNodeWithText("Fast Swap (< $100)").assertIsDisplayed()
+    }
+
+    @Test
+    fun `wake word matcher recognizes hello and ticko standalone or inline commands`() {
+        val helloOnly = WakeWordMatcher.match("Hello")
+        assertTrue(helloOnly.matched)
+        assertEquals("Hello", helloOnly.wakeWord)
+        assertEquals("", helloOnly.trailingCommand)
+
+        val tickoCommand = WakeWordMatcher.match("Ticko, buy $25 of SOL")
+        assertTrue(tickoCommand.matched)
+        assertEquals("Ticko", tickoCommand.wakeWord)
+        assertEquals("buy $25 of SOL", tickoCommand.trailingCommand)
+
+        val heyTico = WakeWordMatcher.match("Hey Tico what is trending on Solana?")
+        assertTrue(heyTico.matched)
+        assertEquals("Ticko", heyTico.wakeWord)
+        assertEquals("what is trending on Solana?", heyTico.trailingCommand)
+
+        val unrelated = WakeWordMatcher.match("Buy $10 of BONK")
+        assertFalse(unrelated.matched)
+    }
+
+    @Test
+    fun `build config ships zero coingecko api keys and routes via public or proxy url`() {
+        val fieldNames = BuildConfig::class.java.declaredFields.map { it.name }.toSet()
+        assertFalse(fieldNames.contains("COINGECKO_PRO_API_KEY"))
+        assertFalse(fieldNames.contains("COINGECKO_DEMO_API_KEY"))
+        val repo = MarketRepository()
+        assertTrue(repo.coinGeckoBaseUrl.startsWith("https://"))
+    }
+
+    @Test
+    fun `wallet connect gate renders bento grid, wallets grid, skip button and coingecko attribution`() {
+        var connectClicked = false
+        var skipClicked = false
+        composeRule.setContent {
+            VoiceTraderTheme {
+                WalletConnectGateScreen(
+                    state = VoiceTraderUiState(),
+                    onConnectWallet = { connectClicked = true },
+                    onSkipWallet = { skipClicked = true }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("wallet_connect_gate_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("gate_bento_grid").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("gate_wallets_grid").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("coingecko_attribution_badge").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("gate_skip_wallet_button").performScrollTo().performClick()
+        assertTrue(skipClicked)
+        composeRule.onNodeWithTag("gate_connect_wallet_button").performScrollTo().performClick()
+        assertTrue(connectClicked)
+    }
+
+    @Test
+    fun `voice orb and wallet settings expose wake word toggles`() {
+        var toggledWake = false
+        composeRule.setContent {
+            VoiceTraderTheme {
+                VoiceOrbStageScreen(
+                    state = VoiceTraderUiState(
+                        isWakeWordArmed = true,
+                        guardrails = GuardrailConfig(wakeWordEnabled = true)
+                    ),
+                    onClose = {},
+                    onToggleVoice = {},
+                    onStopSpeaking = {},
+                    onOpenChatBox = {},
+                    onToggleInlineInput = {},
+                    onSubmitTextFallback = {},
+                    onToggleWakeWord = { toggledWake = true }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("wake_word_toggle_pill").assertIsDisplayed().performClick()
+        assertTrue(toggledWake)
     }
 }

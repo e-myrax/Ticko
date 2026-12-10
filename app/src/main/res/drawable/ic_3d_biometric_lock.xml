@@ -1,0 +1,43 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Shadow glow -->
+    <path android:pathData="M16,30.5C22.63,30.5 28,29.38 28,28C28,26.62 22.63,25.5 16,25.5C9.37,25.5 4,26.62 4,28C4,29.38 9.37,30.5 16,30.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="16" android:centerY="28" android:gradientRadius="12">
+                <item android:color="#559B6DFF" android:offset="0.0" />
+                <item android:color="#00000000" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Metallic Shackle -->
+    <path android:pathData="M10.5,13V9.5C10.5,6.46 12.96,4 16,4C19.04,4 21.5,6.46 21.5,9.5V13"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeColor="#FFCFD9F2" />
+    <!-- Iridescent 3D Padlock Body -->
+    <path android:pathData="M8,12.5H24C25.93,12.5 27.5,14.07 27.5,16V25C27.5,26.93 25.93,28.5 24,28.5H8C6.07,28.5 4.5,26.93 4.5,25V16C4.5,14.07 6.07,12.5 8,12.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="5" android:startY="12" android:endX="27" android:endY="28">
+                <item android:color="#FF9B6DFF" android:offset="0.0" />
+                <item android:color="#FF4C2E99" android:offset="0.55" />
+                <item android:color="#FF1E1445" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Top Glass Specular Rim -->
+    <path android:pathData="M8,13.2H24C25.55,13.2 26.8,14.45 26.8,16V17.2C26.8,15.4 25.55,14.1 24,14.1H8C6.45,14.1 5.2,15.4 5.2,17.2V16C5.2,14.45 6.45,13.2 8,13.2Z"
+        android:fillColor="#55FFFFFF" />
+    <!-- Glowing Mint Keyhole Core -->
+    <path android:pathData="M16,17.2C17.24,17.2 18.25,18.21 18.25,19.45C18.25,20.32 17.76,21.07 17.04,21.44L17.45,24.4H14.55L14.96,21.44C14.24,21.07 13.75,20.32 13.75,19.45C13.75,18.21 14.76,17.2 16,17.2Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="15.5" android:centerY="19" android:gradientRadius="5">
+                <item android:color="#FFA6FFE4" android:offset="0.0" />
+                <item android:color="#FF14F195" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

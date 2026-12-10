@@ -1,8 +1,8 @@
 <resources>
-    <string name="app_name">VoiceTrader</string>
+    <string name="app_name">Ticko</string>
     <string name="glance_widget_description">Live CoinGecko Solana trending pools and 1-tap voice capture</string>
     <string name="hce_service_description">Solana Seeker Tap-to-Trade NFC Execution Intent Service</string>
-    <string name="tile_label">VoiceTrader</string>
+    <string name="tile_label">Ticko</string>
     <string name="connect_seeker_cta">Connect with Seeker</string>
     <string name="ready_to_tap_nfc">Ready to tap phones to exchange trade intent.</string>
     <string name="ai_gemini_active_badge">Gemini 4 Hydrogen + CoinGecko MCP</string>

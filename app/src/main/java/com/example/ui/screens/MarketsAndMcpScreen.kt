@@ -50,6 +50,7 @@ import com.example.domain.model.TokenMarketSnapshot
 import com.example.domain.model.WhaleRadarEntry
 import com.example.ui.VoiceTraderUiState
 import com.example.ui.components.Apple3DIconBadge
+import com.example.ui.components.CoinGeckoAttributionBadge
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.RugPullShieldBadge
@@ -125,11 +126,8 @@ fun MarketsAndMcpScreen(
                         style = MaterialTheme.typography.headlineSmall,
                         color = tokens.textPrimary
                     )
-                    Text(
-                        text = "Live CoinGecko v3 • Tap any token for chart",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textSecondary
-                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    CoinGeckoAttributionBadge(compact = true)
                 }
                 LiquidGlassPill(
                     onClick = onRefresh,

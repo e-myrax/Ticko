@@ -87,7 +87,8 @@ data class GuardrailConfig(
     val minPoolLiquidityUsd: Double = 25_000.0,
     val genesisVerified: Boolean = false,
     val biometricThresholdUsd: Double = 100.0,
-    val soundCuesEnabled: Boolean = true
+    val soundCuesEnabled: Boolean = true,
+    val wakeWordEnabled: Boolean = true
 )
 
 data class GuardrailEvaluation(

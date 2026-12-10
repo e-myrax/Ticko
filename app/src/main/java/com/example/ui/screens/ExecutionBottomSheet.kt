@@ -53,6 +53,7 @@ import com.example.domain.intelligence.SolanaTradingIntelligence
 import com.example.domain.model.GuardrailConfig
 import com.example.domain.model.StagedSwapQuote
 import com.example.ui.components.Apple3DIconBadge
+import com.example.ui.components.CoinGeckoAttributionBadge
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.RugPullShieldBadge
 import com.example.ui.theme.AlertCrimson
@@ -254,6 +255,9 @@ fun ExecutionBottomSheet(
                             MetricCell("Price Impact", String.format("%.2f%%", staged.estimatedPriceImpactPct))
                             MetricCell("DEX Route", staged.dexRouteLabel)
                         }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        CoinGeckoAttributionBadge(compact = true)
                     }
                 }
 

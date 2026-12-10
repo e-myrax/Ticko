@@ -836,3 +836,41 @@ fun FloatingInAppAlertBanner(
     }
 }
 
+@Composable
+fun CoinGeckoAttributionBadge(
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val tokens = LocalGlassTokens.current
+    val cgGreen = Color(0xFF65B72A)
+    Surface(
+        color = cgGreen.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, cgGreen.copy(alpha = 0.35f)),
+        shape = CircleShape,
+        modifier = modifier.testTag("coingecko_attribution_badge")
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 8.dp else 10.dp,
+                vertical = if (compact) 3.dp else 5.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 6.dp else 7.dp)
+                    .clip(CircleShape)
+                    .background(cgGreen)
+            )
+            Text(
+                text = if (compact) "Data by CoinGecko" else "Powered by CoinGecko API",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (tokens.isLightGlass) Color(0xFF3E7A14) else cgGreen,
+                maxLines = 1
+            )
+        }
+    }
+}
+

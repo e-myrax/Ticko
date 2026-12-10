@@ -74,6 +74,7 @@ import com.example.domain.model.WhaleRadarEntry
 import com.example.ui.AppScreen
 import com.example.ui.VoiceTraderUiState
 import com.example.ui.components.Apple3DIconBadge
+import com.example.ui.components.CoinGeckoAttributionBadge
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.RugPullShieldBadge
@@ -298,6 +299,22 @@ fun HomeHubScreen(
                     }
                 }
 
+                if (state.isWakeWordArmed || state.guardrails.wakeWordEnabled) {
+                    LiquidGlassPill(
+                        accentColor = SolanaMint,
+                        onClick = onOpenVoiceOrb,
+                        modifier = Modifier.testTag("home_wake_word_pill")
+                    ) {
+                        Text(
+                            text = if (state.isWakeWordArmed) "Hello / Ticko Armed" else "Hello / Ticko Ready",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = SolanaMint,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
                 if (state.conversation.isNotEmpty()) {
                     LiquidGlassPill(
                         accentColor = OrbViolet,
@@ -395,11 +412,17 @@ fun HomeHubScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "ANALYZE & TRADE ON SOLANA",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.textSecondary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "ANALYZE & TRADE ON SOLANA",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textSecondary
+                    )
+                    CoinGeckoAttributionBadge(compact = true)
+                }
                 Text(
                     text = "All Markets",
                     style = MaterialTheme.typography.labelSmall,

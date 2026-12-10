@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "VoiceTrader"
+rootProject.name = "Ticko"
 
 include(":app")

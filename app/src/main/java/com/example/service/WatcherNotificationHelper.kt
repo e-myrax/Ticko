@@ -75,9 +75,10 @@ object WatcherNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val tapAmountUsd = if (amountUsd > 0.0) amountUsd else 10.0
         val stageSwapIntent = Intent(
             Intent.ACTION_VIEW,
-            Uri.parse("voicetrader://trade?symbol=$symbol&amountUsd=$amountUsd&autoStage=true"),
+            Uri.parse("voicetrader://trade?symbol=$symbol&amountUsd=$tapAmountUsd&autoStage=true"),
             context,
             MainActivity::class.java
         ).apply {
@@ -98,9 +99,9 @@ object WatcherNotificationHelper {
         }
 
         val body = customBody ?: if (isAlertOnly) {
-            "Tap to inspect $symbol live chart or stage a Jupiter swap."
+            "Tap to inspect $symbol or use One-Tap Swap via Jupiter."
         } else {
-            "Tap to review & authorize $${amountUsd.toInt()} swap via Seed Vault / MWA."
+            "Tap to review & authorize $${tapAmountUsd.toInt()} swap via Seed Vault / MWA."
         }
 
         val builder = NotificationCompat.Builder(context, WATCHER_ALERT_CHANNEL_ID)
@@ -114,7 +115,7 @@ object WatcherNotificationHelper {
             .setContentIntent(contentPendingIntent)
             .addAction(
                 R.drawable.ic_mic_tile,
-                if (isAlertOnly) "Inspect $symbol" else "Stage Swap",
+                "One-Tap Swap ($${tapAmountUsd.toInt()})",
                 stagePendingIntent
             )
 

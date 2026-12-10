@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 enum class AppScreen {
+    WALLET_CONNECT_GATE,
     HOME,
     VOICE_ORB,
     CHAT_BOX,
@@ -58,6 +59,8 @@ enum class AppScreen {
 data class VoiceTraderUiState(
     val activeScreen: AppScreen = AppScreen.HOME,
     val backStack: List<AppScreen> = emptyList(),
+    val hasCheckedSavedSession: Boolean = false,
+    val hasSkippedWalletGate: Boolean = false,
     val corePrices: List<TokenMarketSnapshot> = emptyList(),
     val trendingPools: List<TokenMarketSnapshot> = emptyList(),
     val selectedTokenDetail: TokenMarketSnapshot? = null,
@@ -86,6 +89,8 @@ data class VoiceTraderUiState(
     val activeAlertBanner: InAppAlertEvent? = null,
     val isListening: Boolean = false,
     val isSpeaking: Boolean = false,
+    val isWakeWordArmed: Boolean = false,
+    val lastWakeWordHeard: String? = null,
     val isAiThinking: Boolean = false,
     val usingOnDeviceStt: Boolean = false,
     val audioAmplitude: Float = 0f,
@@ -130,6 +135,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
     private val _mutableState = MutableStateFlow(VoiceTraderUiState())
     private var countdownJob: Job? = null
     private var realtimeAlertJob: Job? = null
+    private var pendingDeepLinkCommand: String? = null
 
     private val persistedDbFlow = combine(
         watcherRepo.allWatchers,
@@ -160,10 +166,45 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
     )
 
     init {
-        viewModelScope.launch { walletManager.restoreSavedSession() }
+        viewModelScope.launch {
+            walletManager.restoreSavedSession()
+            val connected = walletManager.sessionState.value.isConnected
+            _mutableState.update { state ->
+                state.copy(
+                    hasCheckedSavedSession = true,
+                    activeScreen = if (connected) {
+                        if (state.activeScreen == AppScreen.WALLET_CONNECT_GATE) AppScreen.HOME else state.activeScreen
+                    } else {
+                        AppScreen.WALLET_CONNECT_GATE
+                    }
+                )
+            }
+            if (connected) {
+                syncWakeWordPipeline()
+            }
+        }
         viewModelScope.launch {
             voicePipeline.isListening.collect { listening ->
                 _mutableState.update { it.copy(isListening = listening) }
+            }
+        }
+        viewModelScope.launch {
+            voicePipeline.isWakeWordArmed.collect { armed ->
+                _mutableState.update { it.copy(isWakeWordArmed = armed) }
+            }
+        }
+        viewModelScope.launch {
+            voicePipeline.wakeWordDetectedFlow.collect { word ->
+                if (!walletManager.sessionState.value.isConnected && !_mutableState.value.hasSkippedWalletGate) {
+                    return@collect
+                }
+                _mutableState.update {
+                    it.copy(
+                        lastWakeWordHeard = word,
+                        activeScreen = AppScreen.VOICE_ORB,
+                        statusHeadline = "Wake word \"$word\" heard — listening..."
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -188,7 +229,16 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
         }
         viewModelScope.launch {
             voicePipeline.transcriptFlow.collect { finalTranscript ->
-                submitCommand(finalTranscript)
+                if (walletManager.sessionState.value.isConnected || _mutableState.value.hasSkippedWalletGate) {
+                    submitCommand(finalTranscript)
+                } else {
+                    _mutableState.update {
+                        it.copy(
+                            activeScreen = AppScreen.WALLET_CONNECT_GATE,
+                            statusHeadline = "Connect your Solana wallet first to trade."
+                        )
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -246,9 +296,68 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun openVoiceStage(autoListen: Boolean = true) {
+        if (!uiState.value.walletSession.isConnected && !uiState.value.hasSkippedWalletGate) {
+            _mutableState.update {
+                it.copy(
+                    activeScreen = AppScreen.WALLET_CONNECT_GATE,
+                    statusHeadline = "Connect your Solana wallet first to enter the Voice Agent."
+                )
+            }
+            return
+        }
         navigateTo(AppScreen.VOICE_ORB)
         if (autoListen) {
             startVoiceCapture()
+        }
+    }
+
+    fun skipWalletGateForDev() {
+        haptics.playListeningTick()
+        _mutableState.update {
+            it.copy(
+                hasSkippedWalletGate = true,
+                activeScreen = AppScreen.HOME,
+                backStack = emptyList(),
+                statusHeadline = "Dev Mode • Wallet gate skipped (connect anytime in Wallet tab)"
+            )
+        }
+        syncWakeWordPipeline()
+    }
+
+    fun setWakeWordEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            enclave.saveGuardrails(uiState.value.guardrails.copy(wakeWordEnabled = enabled))
+            if (uiState.value.walletSession.isConnected || uiState.value.hasSkippedWalletGate) {
+                voicePipeline.setContinuousWakeWordEnabled(enabled)
+            } else {
+                voicePipeline.setContinuousWakeWordEnabled(false)
+            }
+            if (enabled) haptics.playListeningTick()
+        }
+    }
+
+    fun onAudioPermissionUpdated() {
+        syncWakeWordPipeline()
+    }
+
+    private fun syncWakeWordPipeline() {
+        val current = uiState.value
+        val shouldArm = (current.walletSession.isConnected || current.hasSkippedWalletGate) &&
+            current.guardrails.wakeWordEnabled
+        voicePipeline.setContinuousWakeWordEnabled(shouldArm)
+    }
+
+    fun queueOrExecuteDeepLinkSwap(command: String) {
+        if (uiState.value.walletSession.isConnected) {
+            submitCommand(command, routeToChatIfFromHome = false)
+        } else {
+            pendingDeepLinkCommand = command
+            _mutableState.update {
+                it.copy(
+                    activeScreen = AppScreen.WALLET_CONNECT_GATE,
+                    statusHeadline = "Connect your Solana wallet to complete alert swap."
+                )
+            }
         }
     }
 
@@ -616,18 +725,34 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
             val res = walletManager.connectWallet(sender)
             res.onSuccess { session ->
                 haptics.playQuoteLocked()
+                val wasOnGate = _mutableState.value.activeScreen == AppScreen.WALLET_CONNECT_GATE
                 val stayInVoice = _mutableState.value.activeScreen == AppScreen.VOICE_ORB
+                val pendingCmd = pendingDeepLinkCommand
+                pendingDeepLinkCommand = null
+
                 _mutableState.update {
                     it.copy(
                         hasPostConnectAiConversation = false,
-                        statusHeadline = "Connected to ${session.shortAddress} — starting AI market briefing..."
+                        hasCheckedSavedSession = true,
+                        hasSkippedWalletGate = false,
+                        activeScreen = when {
+                            pendingCmd != null -> AppScreen.HOME
+                            wasOnGate -> AppScreen.VOICE_ORB
+                            stayInVoice -> AppScreen.VOICE_ORB
+                            else -> AppScreen.CHAT_BOX
+                        },
+                        backStack = if (wasOnGate || pendingCmd != null) listOf(AppScreen.HOME) else it.backStack,
+                        statusHeadline = "Connected to ${session.shortAddress} — say \"Hello\" or \"Ticko\" to trade!"
                     )
                 }
                 refreshPortfolioHealth(session.publicKeyBase58)
-                if (!stayInVoice) {
-                    navigateTo(AppScreen.CHAT_BOX)
+                voicePipeline.setContinuousWakeWordEnabled(uiState.value.guardrails.wakeWordEnabled)
+
+                if (pendingCmd != null) {
+                    submitCommand(pendingCmd, routeToChatIfFromHome = false)
+                } else {
+                    kickoffPostConnectConversation(session)
                 }
-                kickoffPostConnectConversation(session)
             }.onFailure { err ->
                 haptics.playGuardrailWarning()
                 _mutableState.update {
@@ -642,7 +767,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
             _mutableState.update {
                 it.copy(
                     isAiThinking = true,
-                    statusHeadline = "VoiceTrader AI is preparing your Solana briefing..."
+                    statusHeadline = "Ticko AI is preparing your Solana briefing..."
                 )
             }
             val aiRes = aiRepo.initiatePostConnectMarketConversation(
@@ -671,7 +796,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 voicePipeline.speak(aiRes.summaryResponse)
             } else {
-                val errText = aiRes.errorMessage ?: "Unable to start AI market conversation. Send a message below to begin."
+                val errText = aiRes.errorMessage ?: "Say \"Hello\" or \"Ticko\" or type below to start trading."
                 appendConversation(
                     role = ConversationRole.ASSISTANT,
                     text = errText,
@@ -684,11 +809,18 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
 
     fun disconnectWallet(sender: ActivityResultSender) {
         viewModelScope.launch {
+            voicePipeline.setContinuousWakeWordEnabled(false)
+            voicePipeline.stopListening()
+            voicePipeline.stopSpeaking()
             walletManager.disconnect(sender)
             _mutableState.update {
                 it.copy(
+                    activeScreen = AppScreen.WALLET_CONNECT_GATE,
+                    backStack = emptyList(),
                     hasPostConnectAiConversation = false,
-                    statusHeadline = "Wallet disconnected."
+                    hasSkippedWalletGate = false,
+                    isWakeWordArmed = false,
+                    statusHeadline = "Wallet disconnected. Connect to continue."
                 )
             }
         }

@@ -27,14 +27,17 @@ class CoinGeckoMcpClient(
     private var sessionId: String? = null
     private var initialized = false
 
-    private fun isConfiguredKey(key: String): Boolean =
-        key.isNotBlank() && !key.startsWith("PLACEHOLDER") && !key.startsWith("YOUR_") && !key.startsWith("MY_")
-
     private val mcpUrl: String
-        get() = if (isConfiguredKey(BuildConfig.COINGECKO_PRO_API_KEY)) {
-            "https://mcp.pro-api.coingecko.com/mcp"
-        } else {
-            "https://mcp.api.coingecko.com/mcp"
+        get() {
+            val proxy = BuildConfig.COINGECKO_PROXY_URL.trim().trimEnd('/')
+            return if (proxy.isBlank() ||
+                proxy.equals("https://api.coingecko.com", ignoreCase = true) ||
+                proxy.equals("https://api.coingecko.com/api/v3", ignoreCase = true)
+            ) {
+                "https://mcp.api.coingecko.com/mcp"
+            } else {
+                "$proxy/mcp"
+            }
         }
 
     suspend fun ensureInitialized(): Boolean = withContext(Dispatchers.IO) {
@@ -144,11 +147,6 @@ class CoinGeckoMcpClient(
             .post(gson.toJson(payload).toRequestBody("application/json".toMediaType()))
 
         sessionId?.let { builder.header("Mcp-Session-Id", it) }
-        if (isConfiguredKey(BuildConfig.COINGECKO_PRO_API_KEY)) {
-            builder.header("x-cg-pro-api-key", BuildConfig.COINGECKO_PRO_API_KEY)
-        } else if (isConfiguredKey(BuildConfig.COINGECKO_DEMO_API_KEY)) {
-            builder.header("x-cg-demo-api-key", BuildConfig.COINGECKO_DEMO_API_KEY)
-        }
 
         okHttpClient.newCall(builder.build()).execute().use { response ->
             response.header("Mcp-Session-Id")?.let { sessionId = it }

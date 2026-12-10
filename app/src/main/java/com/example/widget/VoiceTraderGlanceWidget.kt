@@ -87,7 +87,7 @@ class VoiceTraderGlanceWidget : GlanceAppWidget() {
                 Spacer(GlanceModifier.width(8.dp))
                 Column(modifier = GlanceModifier.defaultWeight()) {
                     Text(
-                        text = "VoiceTrader SOL",
+                        text = "Ticko • SOL",
                         style = TextStyle(
                             color = ColorProvider(Color(0xFFF5F8FF)),
                             fontSize = 13.sp,
@@ -178,6 +178,15 @@ class VoiceTraderGlanceWidget : GlanceAppWidget() {
                     }
                 }
             }
+            Spacer(GlanceModifier.height(6.dp))
+            Text(
+                text = "Data by CoinGecko",
+                style = TextStyle(
+                    color = ColorProvider(Color(0xFF65B72A)),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            )
         }
     }
 }

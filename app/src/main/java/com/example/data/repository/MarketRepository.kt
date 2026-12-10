@@ -74,23 +74,12 @@ class MarketRepository {
 
     val gson: Gson = Gson()
 
-    private fun isConfiguredKey(key: String): Boolean =
-        key.isNotBlank() && !key.startsWith("PLACEHOLDER") && !key.startsWith("YOUR_") && !key.startsWith("MY_")
-
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val reqBuilder = chain.request().newBuilder()
                 .header("Accept", "application/json")
-            val url = chain.request().url.toString()
-            if (url.contains("coingecko.com")) {
-                if (isConfiguredKey(BuildConfig.COINGECKO_PRO_API_KEY)) {
-                    reqBuilder.header("x-cg-pro-api-key", BuildConfig.COINGECKO_PRO_API_KEY)
-                } else if (isConfiguredKey(BuildConfig.COINGECKO_DEMO_API_KEY)) {
-                    reqBuilder.header("x-cg-demo-api-key", BuildConfig.COINGECKO_DEMO_API_KEY)
-                }
-            }
             chain.proceed(reqBuilder.build())
         }
         .apply {
@@ -102,11 +91,15 @@ class MarketRepository {
         }
         .build()
 
-    private val coinGeckoBaseUrl: String
-        get() = if (isConfiguredKey(BuildConfig.COINGECKO_PRO_API_KEY)) {
-            "https://pro-api.coingecko.com/api/v3/"
-        } else {
-            "https://api.coingecko.com/api/v3/"
+    val coinGeckoBaseUrl: String
+        get() {
+            val proxy = BuildConfig.COINGECKO_PROXY_URL.trim().trimEnd('/')
+            return when {
+                proxy.isBlank() || proxy.equals("https://api.coingecko.com", ignoreCase = true) ->
+                    "https://api.coingecko.com/api/v3/"
+                proxy.endsWith("/api/v3") -> "$proxy/"
+                else -> "$proxy/api/v3/"
+            }
         }
 
     val coinGeckoApi: CoinGeckoApiService = Retrofit.Builder()

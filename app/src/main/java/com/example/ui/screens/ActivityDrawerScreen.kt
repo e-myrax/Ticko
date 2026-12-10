@@ -58,6 +58,7 @@ import com.example.domain.model.PortfolioHealthReport
 import com.example.domain.model.RebalanceSuggestion
 import com.example.ui.VoiceTraderUiState
 import com.example.ui.components.Apple3DIconBadge
+import com.example.ui.components.CoinGeckoAttributionBadge
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.theme.CoinGeckoGreen
@@ -640,6 +641,8 @@ private fun PortfolioHealthSection(
                             fontWeight = FontWeight.Bold,
                             color = tokens.textPrimary
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        CoinGeckoAttributionBadge(compact = true)
                     }
                     LiquidGlassPill(
                         onClick = onRefresh,
