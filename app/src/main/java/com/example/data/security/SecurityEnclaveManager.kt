@@ -186,6 +186,10 @@ class SecurityEnclaveManager(private val context: Context) {
         }
     }
 
+    fun requiresBiometricForAmount(amountUsd: Double, config: GuardrailConfig): Boolean {
+        return config.biometricThresholdUsd <= 0.0 || amountUsd >= config.biometricThresholdUsd
+    }
+
     fun isBiometricAvailable(): Boolean {
         val manager = BiometricManager.from(context)
         val result = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)

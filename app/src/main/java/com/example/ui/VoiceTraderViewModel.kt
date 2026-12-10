@@ -7,24 +7,30 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.VoiceTraderApplication
 import com.example.data.local.PriceWatcherEntity
+import com.example.data.local.StrategyOrderEntity
 import com.example.data.local.TradeReceiptEntity
 import com.example.data.repository.SolanaTokenRegistry
+import com.example.domain.intelligence.SolanaTradingIntelligence
 import com.example.domain.model.ConditionType
 import com.example.domain.model.ConversationMessage
 import com.example.domain.model.ConversationRole
 import com.example.domain.model.GuardrailConfig
+import com.example.domain.model.InAppAlertEvent
 import com.example.domain.model.IntentType
 import com.example.domain.model.McpToolInfo
+import com.example.domain.model.PortfolioHealthReport
 import com.example.domain.model.SectorSummary
 import com.example.domain.model.StagedSwapQuote
 import com.example.domain.model.TokenMarketSnapshot
 import com.example.domain.model.VoiceIntent
 import com.example.domain.model.WalletSessionState
+import com.example.domain.model.WhaleRadarEntry
 import com.example.domain.nlp.IntentParser
 import com.example.hardware.AudioVoicePipeline
 import com.example.hardware.HapticFeedbackEngine
 import com.example.hardware.NfcTradePayload
 import com.example.hardware.SeekerSensorMonitor
+import com.example.service.WatcherNotificationHelper
 import com.example.solana.WalletTxOutcome
 import com.example.widget.VoiceTraderGlanceWidget
 import com.solana.mobilewalletadapter.clientlib.ActivityResultSender
@@ -72,7 +78,12 @@ data class VoiceTraderUiState(
     val walletSession: WalletSessionState = WalletSessionState(),
     val guardrails: GuardrailConfig = GuardrailConfig(),
     val watchers: List<PriceWatcherEntity> = emptyList(),
+    val strategies: List<StrategyOrderEntity> = emptyList(),
     val receipts: List<TradeReceiptEntity> = emptyList(),
+    val whaleRadar: List<WhaleRadarEntry> = emptyList(),
+    val portfolioHealth: PortfolioHealthReport? = null,
+    val isLoadingPortfolio: Boolean = false,
+    val activeAlertBanner: InAppAlertEvent? = null,
     val isListening: Boolean = false,
     val isSpeaking: Boolean = false,
     val isAiThinking: Boolean = false,
@@ -98,6 +109,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
 
     private val app = application as VoiceTraderApplication
     private val marketRepo = app.marketRepository
+    private val rpcClient = app.solanaRpcClient
     private val walletManager = app.walletManager
     private val enclave = app.securityEnclave
     private val watcherRepo = app.watcherAndTradeRepository
@@ -117,19 +129,29 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _mutableState = MutableStateFlow(VoiceTraderUiState())
     private var countdownJob: Job? = null
+    private var realtimeAlertJob: Job? = null
+
+    private val persistedDbFlow = combine(
+        watcherRepo.allWatchers,
+        watcherRepo.allStrategies,
+        watcherRepo.allReceipts
+    ) { watchers, strategies, receipts ->
+        Triple(watchers, strategies, receipts)
+    }
 
     val uiState: StateFlow<VoiceTraderUiState> = combine(
         _mutableState,
         walletManager.sessionState,
         enclave.guardrailsFlow,
-        watcherRepo.allWatchers,
-        watcherRepo.allReceipts
-    ) { base, wallet, guardrails, watchers, receipts ->
+        persistedDbFlow
+    ) { base, wallet, guardrails, dbTuple ->
+        haptics.soundCuesEnabled = guardrails.soundCuesEnabled
         base.copy(
             walletSession = wallet,
             guardrails = guardrails,
-            watchers = watchers,
-            receipts = receipts
+            watchers = dbTuple.first,
+            strategies = dbTuple.second,
+            receipts = dbTuple.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -187,6 +209,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
         refreshMarketsAndMcp()
+        startRealtimeWatcherLoop()
     }
 
     fun navigateTo(screen: AppScreen) {
@@ -372,6 +395,10 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
             val prices = runCatching { marketRepo.fetchCoreSolanaPrices() }.getOrElse { emptyList() }
             val pools = runCatching { marketRepo.fetchTrendingSolanaPools() }.getOrElse { emptyList() }
             val tools = runCatching { marketRepo.fetchMcpTools() }.getOrElse { emptyList() }
+            val radar = SolanaTradingIntelligence.buildWhaleMomentumRadar(
+                pools = pools,
+                guardrails = uiState.value.guardrails
+            )
             val error = if (prices.isEmpty() && pools.isEmpty()) {
                 "Unable to reach CoinGecko API. Check network connectivity."
             } else null
@@ -380,11 +407,192 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                 it.copy(
                     corePrices = prices,
                     trendingPools = pools,
+                    whaleRadar = radar,
                     mcpTools = tools,
                     isLoadingMarkets = false,
                     marketError = error
                 )
             }
+            if (uiState.value.walletSession.isConnected) {
+                refreshPortfolioHealth()
+            }
+        }
+    }
+
+    private fun startRealtimeWatcherLoop() {
+        realtimeAlertJob?.cancel()
+        realtimeAlertJob = viewModelScope.launch {
+            while (true) {
+                delay(15_000L)
+                runCatching { evaluateLiveWatchersAndStrategies() }
+            }
+        }
+    }
+
+    private suspend fun evaluateLiveWatchersAndStrategies() {
+        val activeWatchers = watcherRepo.getActiveWatchersSync()
+        val activeStrategies = watcherRepo.getActiveStrategiesSync()
+        if (activeWatchers.isEmpty() && activeStrategies.isEmpty()) return
+
+        val mints = (activeWatchers.map { it.targetMint } + activeStrategies.map { it.targetMint })
+            .distinct()
+            .filter { it.isNotBlank() }
+            .joinToString(",")
+
+        val onChainPrices = if (mints.isNotBlank()) {
+            runCatching {
+                marketRepo.coinGeckoApi.getOnChainTokenPrices(mints).data?.attributes?.tokenPrices
+            }.getOrNull().orEmpty()
+        } else emptyMap()
+
+        val coreSolPrice = runCatching { marketRepo.fetchSimpleSolPriceUsd() }.getOrDefault(0.0)
+        val nowMs = System.currentTimeMillis()
+
+        for (watcher in activeWatchers) {
+            val livePrice = onChainPrices[watcher.targetMint]?.toDoubleOrNull()
+                ?: _mutableState.value.corePrices.firstOrNull {
+                    it.symbol.equals(watcher.targetSymbol, ignoreCase = true)
+                }?.priceUsd?.takeIf { it > 0.0 }
+                ?: if (watcher.targetSymbol.equals("SOL", ignoreCase = true)) coreSolPrice else 0.0
+
+            if (livePrice <= 0.0) continue
+            watcherRepo.updateWatcherCurrentPrice(watcher.id, livePrice)
+
+            val triggered = when (watcher.triggerType) {
+                "ABOVE" -> livePrice >= watcher.targetPriceUsd
+                "BELOW", "DROP_PERCENT" -> livePrice <= watcher.targetPriceUsd
+                else -> false
+            }
+
+            if (triggered) {
+                watcherRepo.markWatcherTriggered(watcher.id, livePrice)
+                haptics.playAlertTriggered()
+                val title = if (watcher.alertOnly) {
+                    "Price Alert: ${watcher.targetSymbol} hit $${formatPrice(livePrice)}"
+                } else {
+                    "Watcher Triggered: ${watcher.targetSymbol} at $${formatPrice(livePrice)}"
+                }
+                val subtitle = if (watcher.alertOnly) {
+                    "Target $${formatPrice(watcher.targetPriceUsd)} reached — tap to inspect or trade."
+                } else {
+                    "Tap to stage $${watcher.amountUsd.toInt()} Jupiter swap into ${watcher.targetSymbol}."
+                }
+                _mutableState.update {
+                    it.copy(
+                        activeAlertBanner = InAppAlertEvent(
+                            id = "watcher_${watcher.id}_$nowMs",
+                            title = title,
+                            subtitle = subtitle,
+                            symbol = watcher.targetSymbol,
+                            amountUsd = watcher.amountUsd,
+                            livePriceUsd = livePrice,
+                            isAlertOnly = watcher.alertOnly
+                        )
+                    )
+                }
+                WatcherNotificationHelper.firePriceAlertNotification(
+                    context = app,
+                    notificationId = watcher.id.toInt() + 1000,
+                    symbol = watcher.targetSymbol,
+                    livePrice = livePrice,
+                    amountUsd = watcher.amountUsd,
+                    isAlertOnly = watcher.alertOnly
+                )
+            }
+        }
+
+        for (strategy in activeStrategies) {
+            val livePrice = onChainPrices[strategy.targetMint]?.toDoubleOrNull()
+                ?: _mutableState.value.corePrices.firstOrNull {
+                    it.symbol.equals(strategy.targetSymbol, ignoreCase = true)
+                }?.priceUsd?.takeIf { it > 0.0 }
+                ?: if (strategy.targetSymbol.equals("SOL", ignoreCase = true)) coreSolPrice else 0.0
+            if (livePrice > 0.0) {
+                watcherRepo.updateStrategyCurrentPrice(strategy.id, livePrice)
+            }
+
+            if (strategy.strategyType == "DCA" && nowMs >= strategy.nextRunAtMs) {
+                val nextRun = nowMs + strategy.intervalHours * 3_600_000L
+                val refPrice = livePrice.takeIf { it > 0.0 } ?: strategy.currentPriceUsd
+                watcherRepo.markDcaTriggered(strategy.id, nextRun, refPrice)
+                haptics.playAlertTriggered()
+                _mutableState.update {
+                    it.copy(
+                        activeAlertBanner = InAppAlertEvent(
+                            id = "dca_${strategy.id}_$nowMs",
+                            title = "DCA Ready: $${strategy.amountUsd.toInt()} -> ${strategy.targetSymbol}",
+                            subtitle = "Scheduled recurring buy is ready to stage on Jupiter.",
+                            symbol = strategy.targetSymbol,
+                            amountUsd = strategy.amountUsd,
+                            livePriceUsd = refPrice,
+                            isStrategyExecution = true
+                        )
+                    )
+                }
+                WatcherNotificationHelper.firePriceAlertNotification(
+                    context = app,
+                    notificationId = strategy.id.toInt() + 20_000,
+                    symbol = strategy.targetSymbol,
+                    livePrice = refPrice,
+                    amountUsd = strategy.amountUsd,
+                    customTitle = "DCA Ready: $${strategy.amountUsd.toInt()} -> ${strategy.targetSymbol}",
+                    customBody = "Tap to review & confirm your recurring Jupiter swap."
+                )
+            } else if (strategy.strategyType == "TAKE_PROFIT" && livePrice > 0.0 && livePrice >= strategy.targetPriceUsd) {
+                watcherRepo.markTakeProfitTriggered(strategy.id, livePrice)
+                haptics.playAlertTriggered()
+                _mutableState.update {
+                    it.copy(
+                        activeAlertBanner = InAppAlertEvent(
+                            id = "tp_${strategy.id}_$nowMs",
+                            title = "Take-Profit Hit: ${strategy.targetSymbol} (+${strategy.targetGainPct.toInt()}%)",
+                            subtitle = "Reached $${formatPrice(livePrice)}. Tap to stage swap to USDC.",
+                            symbol = strategy.targetSymbol,
+                            amountUsd = strategy.amountUsd,
+                            livePriceUsd = livePrice,
+                            isStrategyExecution = true
+                        )
+                    )
+                }
+                WatcherNotificationHelper.firePriceAlertNotification(
+                    context = app,
+                    notificationId = strategy.id.toInt() + 30_000,
+                    symbol = strategy.targetSymbol,
+                    livePrice = livePrice,
+                    amountUsd = strategy.amountUsd,
+                    customTitle = "Take-Profit Triggered: ${strategy.targetSymbol}",
+                    customBody = "Price hit $${formatPrice(livePrice)}. Tap to secure profits into USDC."
+                )
+            }
+        }
+    }
+
+    fun dismissAlertBanner() {
+        haptics.playListeningTick()
+        _mutableState.update { it.copy(activeAlertBanner = null) }
+    }
+
+    fun actOnAlertBanner(alert: InAppAlertEvent) {
+        haptics.playQuoteLocked()
+        _mutableState.update { it.copy(activeAlertBanner = null) }
+        if (alert.isAlertOnly) {
+            openTokenDetailByQuery(alert.symbol)
+        } else {
+            submitCommand("Buy $${alert.amountUsd.toInt()} of ${alert.symbol}", routeToChatIfFromHome = false)
+        }
+    }
+
+    fun testAudioCue() {
+        haptics.soundCuesEnabled = true
+        haptics.playTransactionConfirmed()
+        _mutableState.update { it.copy(statusHeadline = "Played Apple Glass confirmation chime.") }
+    }
+
+    fun setSoundCuesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            haptics.soundCuesEnabled = enabled
+            enclave.saveGuardrails(uiState.value.guardrails.copy(soundCuesEnabled = enabled))
+            if (enabled) haptics.playListeningTick()
         }
     }
 
@@ -415,6 +623,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                         statusHeadline = "Connected to ${session.shortAddress} — starting AI market briefing..."
                     )
                 }
+                refreshPortfolioHealth(session.publicKeyBase58)
                 if (!stayInVoice) {
                     navigateTo(AppScreen.CHAT_BOX)
                 }
@@ -642,6 +851,19 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                     modelTag = activeModelTag,
                     recordInHistory = fromFastPath
                 )
+                IntentType.CREATE_STRATEGY -> handleCreateStrategy(
+                    userPrompt = cleaned,
+                    intent = resolvedIntent,
+                    preSynthesizedSummary = geminiSummary,
+                    modelTag = activeModelTag,
+                    recordInHistory = fromFastPath
+                )
+                IntentType.PORTFOLIO_HEALTH -> handlePortfolioHealthVoice(
+                    userPrompt = cleaned,
+                    preSynthesizedSummary = geminiSummary,
+                    modelTag = activeModelTag,
+                    recordInHistory = fromFastPath
+                )
                 IntentType.MCP_QUERY -> {
                     if (startedFromHome && routeToChatIfFromHome) navigateTo(AppScreen.CHAT_BOX)
                     handleMcpQuery(
@@ -765,7 +987,8 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                     triggerType = "DROP_PERCENT",
                     targetPriceUsd = targetPrice,
                     baselinePriceUsd = token.priceUsd,
-                    currentPriceUsd = token.priceUsd
+                    currentPriceUsd = token.priceUsd,
+                    alertOnly = false
                 )
             )
             val reply = "Watcher armed: buy $${amountUsd.toInt()} ${token.symbol} if it drops ${dropPercent.toInt()}% to $${formatPrice(targetPrice)}."
@@ -782,6 +1005,40 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun armPriceAlert(
+        token: TokenMarketSnapshot,
+        percentDelta: Double = 5.0,
+        isAbove: Boolean = true
+    ) {
+        viewModelScope.launch {
+            val targetPrice = if (isAbove) {
+                token.priceUsd * (1.0 + percentDelta / 100.0)
+            } else {
+                token.priceUsd * (1.0 - percentDelta / 100.0)
+            }
+            watcherRepo.createWatcher(
+                PriceWatcherEntity(
+                    sourceSymbol = "SOL",
+                    sourceMint = SolanaTokenRegistry.SOL_MINT,
+                    targetSymbol = token.symbol,
+                    targetMint = token.mintAddress,
+                    amountUsd = 10.0,
+                    triggerType = if (isAbove) "ABOVE" else "BELOW",
+                    targetPriceUsd = targetPrice,
+                    baselinePriceUsd = token.priceUsd,
+                    currentPriceUsd = token.priceUsd,
+                    alertOnly = true
+                )
+            )
+            val dir = if (isAbove) "rises" else "drops"
+            val reply = "Alert armed: I'll chime and notify you when ${token.symbol} $dir to $${formatPrice(targetPrice)}."
+            haptics.playQuoteLocked()
+            appendConversation(ConversationRole.ASSISTANT, reply, suggestedToken = token.symbol)
+            _mutableState.update { it.copy(statusHeadline = reply, spokenResponse = reply) }
+            voicePipeline.speak(reply)
+        }
+    }
+
     private suspend fun handleCreateWatcher(
         userPrompt: String,
         intent: VoiceIntent,
@@ -791,7 +1048,7 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         val snap = marketRepo.resolveAndVerifyToken(intent.targetQuery)
         if (snap == null) {
-            val err = "I couldn't resolve ${intent.targetQuery} for a price watcher."
+            val err = "I couldn't resolve ${intent.targetQuery} for a price alert."
             appendConversation(ConversationRole.ASSISTANT, err, isError = true)
             _mutableState.update { it.copy(statusHeadline = err) }
             voicePipeline.speak(err)
@@ -819,11 +1076,16 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                 triggerType = triggerCode,
                 targetPriceUsd = targetPrice,
                 baselinePriceUsd = snap.priceUsd,
-                currentPriceUsd = snap.priceUsd
+                currentPriceUsd = snap.priceUsd,
+                alertOnly = intent.alertOnly
             )
         )
-        val reply = preSynthesizedSummary
-            ?: "Got it — watcher armed to swap $${intent.amountUsd.toInt()} into ${snap.symbol} when the price hits $${formatPrice(targetPrice)}."
+        val defaultReply = if (intent.alertOnly) {
+            "Alert armed: I'll send a real-time alert and banner if ${snap.symbol} reaches $${formatPrice(targetPrice)}."
+        } else {
+            "Got it — watcher armed to swap $${intent.amountUsd.toInt()} into ${snap.symbol} when the price hits $${formatPrice(targetPrice)}."
+        }
+        val reply = preSynthesizedSummary ?: defaultReply
         if (recordInHistory) aiRepo.recordExternalTurn(userPrompt, reply)
         appendConversation(ConversationRole.ASSISTANT, reply, suggestedToken = snap.symbol, modelTag = modelTag)
         haptics.playQuoteLocked()
@@ -833,6 +1095,225 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
                 spokenResponse = reply
             )
         }
+        navigateTo(AppScreen.WATCHERS_ACTIVITY)
+        voicePipeline.speak(reply)
+    }
+
+    private suspend fun handleCreateStrategy(
+        userPrompt: String,
+        intent: VoiceIntent,
+        preSynthesizedSummary: String? = null,
+        modelTag: String? = null,
+        recordInHistory: Boolean = false
+    ) {
+        val snap = marketRepo.resolveAndVerifyToken(intent.targetQuery)
+        if (snap == null) {
+            val err = "I couldn't resolve ${intent.targetQuery} for that strategy."
+            appendConversation(ConversationRole.ASSISTANT, err, isError = true)
+            _mutableState.update { it.copy(statusHeadline = err) }
+            voicePipeline.speak(err)
+            return
+        }
+        val isTakeProfit = intent.takeProfitPercent != null
+        val strategyType = if (isTakeProfit) "TAKE_PROFIT" else "DCA"
+        val gainPct = intent.takeProfitPercent ?: 0.0
+        val cadenceHours = intent.strategyCadenceHours ?: 168
+        val targetPrice = if (isTakeProfit) {
+            snap.priceUsd * (1.0 + gainPct / 100.0)
+        } else {
+            snap.priceUsd
+        }
+
+        watcherRepo.createStrategy(
+            StrategyOrderEntity(
+                strategyType = strategyType,
+                sourceSymbol = if (isTakeProfit) snap.symbol else intent.sourceToken,
+                sourceMint = if (isTakeProfit) snap.mintAddress else (SolanaTokenRegistry.findBySymbolOrName(intent.sourceToken)?.mintAddress ?: SolanaTokenRegistry.SOL_MINT),
+                targetSymbol = if (isTakeProfit) "USDC" else snap.symbol,
+                targetMint = if (isTakeProfit) SolanaTokenRegistry.USDC_MINT else snap.mintAddress,
+                amountUsd = intent.amountUsd,
+                intervalHours = cadenceHours,
+                targetGainPct = gainPct,
+                baselinePriceUsd = snap.priceUsd,
+                targetPriceUsd = targetPrice,
+                currentPriceUsd = snap.priceUsd,
+                nextRunAtMs = System.currentTimeMillis() + cadenceHours * 3_600_000L
+            )
+        )
+        val cadenceLabel = when {
+            cadenceHours <= 1 -> "hourly"
+            cadenceHours <= 24 -> "daily"
+            else -> "weekly"
+        }
+        val defaultReply = if (isTakeProfit) {
+            "Auto Take-Profit armed on ${snap.symbol} at +${gainPct.toInt()}% ($${formatPrice(targetPrice)})."
+        } else {
+            "Smart Voice DCA armed: $cadenceLabel $${intent.amountUsd.toInt()} swaps into ${snap.symbol}."
+        }
+        val reply = preSynthesizedSummary ?: defaultReply
+        if (recordInHistory) aiRepo.recordExternalTurn(userPrompt, reply)
+        appendConversation(ConversationRole.ASSISTANT, reply, suggestedToken = snap.symbol, modelTag = modelTag)
+        haptics.playQuoteLocked()
+        _mutableState.update { it.copy(statusHeadline = reply, spokenResponse = reply) }
+        navigateTo(AppScreen.WATCHERS_ACTIVITY)
+        voicePipeline.speak(reply)
+    }
+
+    fun createQuickDcaStrategy(symbol: String = "SOL", amountUsd: Double = 25.0, intervalHours: Int = 168) {
+        viewModelScope.launch {
+            val snap = marketRepo.resolveAndVerifyToken(symbol) ?: return@launch
+            watcherRepo.createStrategy(
+                StrategyOrderEntity(
+                    strategyType = "DCA",
+                    sourceSymbol = "USDC",
+                    sourceMint = SolanaTokenRegistry.USDC_MINT,
+                    targetSymbol = snap.symbol,
+                    targetMint = snap.mintAddress,
+                    amountUsd = amountUsd,
+                    intervalHours = intervalHours,
+                    baselinePriceUsd = snap.priceUsd,
+                    targetPriceUsd = snap.priceUsd,
+                    currentPriceUsd = snap.priceUsd,
+                    nextRunAtMs = System.currentTimeMillis() + intervalHours * 3_600_000L
+                )
+            )
+            haptics.playQuoteLocked()
+            _mutableState.update {
+                it.copy(statusHeadline = "Armed ${if (intervalHours <= 24) "daily" else "weekly"} $${amountUsd.toInt()} DCA into ${snap.symbol}.")
+            }
+        }
+    }
+
+    fun createQuickTakeProfit(symbol: String, gainPercent: Double = 25.0, amountUsd: Double = 25.0) {
+        viewModelScope.launch {
+            val snap = marketRepo.resolveAndVerifyToken(symbol) ?: return@launch
+            val targetPrice = snap.priceUsd * (1.0 + gainPercent / 100.0)
+            watcherRepo.createStrategy(
+                StrategyOrderEntity(
+                    strategyType = "TAKE_PROFIT",
+                    sourceSymbol = snap.symbol,
+                    sourceMint = snap.mintAddress,
+                    targetSymbol = "USDC",
+                    targetMint = SolanaTokenRegistry.USDC_MINT,
+                    amountUsd = amountUsd,
+                    targetGainPct = gainPercent,
+                    baselinePriceUsd = snap.priceUsd,
+                    targetPriceUsd = targetPrice,
+                    currentPriceUsd = snap.priceUsd
+                )
+            )
+            haptics.playQuoteLocked()
+            _mutableState.update {
+                it.copy(statusHeadline = "Take-Profit set for ${snap.symbol} at +${gainPercent.toInt()}% ($${formatPrice(targetPrice)}).")
+            }
+        }
+    }
+
+    fun toggleStrategy(id: Long, active: Boolean) {
+        viewModelScope.launch { watcherRepo.toggleStrategy(id, active) }
+    }
+
+    fun deleteStrategy(id: Long) {
+        viewModelScope.launch { watcherRepo.deleteStrategy(id) }
+    }
+
+    fun executeStrategyNow(strategy: StrategyOrderEntity) {
+        haptics.playQuoteLocked()
+        if (strategy.strategyType == "TAKE_PROFIT") {
+            submitCommand("Sell $${strategy.amountUsd.toInt()} of ${strategy.sourceSymbol}", routeToChatIfFromHome = false)
+        } else {
+            submitCommand("Buy $${strategy.amountUsd.toInt()} of ${strategy.targetSymbol}", routeToChatIfFromHome = false)
+        }
+    }
+
+    fun refreshPortfolioHealth(explicitPubkey: String? = null) {
+        val pubkey = explicitPubkey ?: uiState.value.walletSession.publicKeyBase58
+        if (pubkey.isNullOrBlank()) {
+            _mutableState.update {
+                it.copy(
+                    portfolioHealth = SolanaTradingIntelligence.evaluatePortfolioHealth(
+                        solBalance = 0.0,
+                        splBalances = emptyMap(),
+                        snapshotsByMintOrSymbol = emptyMap()
+                    ),
+                    isLoadingPortfolio = false
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _mutableState.update { it.copy(isLoadingPortfolio = true) }
+            val solBalance = runCatching { rpcClient.getSolBalance(pubkey) }.getOrDefault(uiState.value.walletSession.solBalance)
+            val splBalances = runCatching { rpcClient.getSplTokenBalances(pubkey) }.getOrDefault(emptyMap())
+            val combinedSnaps = (_mutableState.value.corePrices + _mutableState.value.trendingPools)
+            val snapMap = buildMap<String, TokenMarketSnapshot> {
+                combinedSnaps.forEach { snap ->
+                    if (snap.mintAddress.isNotBlank()) put(snap.mintAddress, snap)
+                    put(snap.symbol.uppercase(), snap)
+                }
+            }.toMutableMap()
+
+            if (splBalances.isNotEmpty()) {
+                val missingMints = splBalances.keys.filter { !snapMap.containsKey(it) }
+                if (missingMints.isNotEmpty()) {
+                    val onChainPrices = runCatching {
+                        marketRepo.coinGeckoApi.getOnChainTokenPrices(missingMints.joinToString(","))
+                            .data?.attributes?.tokenPrices.orEmpty()
+                    }.getOrDefault(emptyMap())
+                    onChainPrices.forEach { (mint, priceStr) ->
+                        val p = priceStr.toDoubleOrNull() ?: 0.0
+                        if (p > 0.0) {
+                            val known = SolanaTokenRegistry.knownTokens.firstOrNull { it.mintAddress == mint }
+                            snapMap[mint] = TokenMarketSnapshot(
+                                symbol = known?.symbol ?: mint.take(4),
+                                name = known?.name ?: "Solana SPL",
+                                mintAddress = mint,
+                                priceUsd = p,
+                                categoryLabel = known?.category ?: "Solana"
+                            )
+                        }
+                    }
+                }
+            }
+
+            val report = SolanaTradingIntelligence.evaluatePortfolioHealth(
+                solBalance = solBalance,
+                splBalances = splBalances,
+                snapshotsByMintOrSymbol = snapMap
+            )
+            _mutableState.update { it.copy(portfolioHealth = report, isLoadingPortfolio = false) }
+        }
+    }
+
+    private suspend fun handlePortfolioHealthVoice(
+        userPrompt: String,
+        preSynthesizedSummary: String? = null,
+        modelTag: String? = null,
+        recordInHistory: Boolean = false
+    ) {
+        val pubkey = uiState.value.walletSession.publicKeyBase58
+        if (pubkey.isNullOrBlank()) {
+            val reply = "Connect your Solana MWA wallet first so I can scan live on-chain SPL holdings and calculate your portfolio health score."
+            if (recordInHistory) aiRepo.recordExternalTurn(userPrompt, reply)
+            appendConversation(ConversationRole.ASSISTANT, reply, modelTag = modelTag)
+            _mutableState.update { it.copy(statusHeadline = reply, spokenResponse = reply) }
+            navigateTo(AppScreen.WATCHERS_ACTIVITY)
+            voicePipeline.speak(reply)
+            return
+        }
+        refreshPortfolioHealth(pubkey)
+        delay(600L)
+        val report = _mutableState.value.portfolioHealth
+        val reply = preSynthesizedSummary ?: if (report != null) {
+            val topSuggestion = report.suggestions.firstOrNull()?.reason
+            "Your Solana portfolio health score is ${report.healthScore}/100 ($${String.format("%.2f", report.totalValueUsd)} total). ${topSuggestion ?: report.riskSummary}"
+        } else {
+            "Opening your live Solana Portfolio Health & Rebalancer view."
+        }
+        if (recordInHistory) aiRepo.recordExternalTurn(userPrompt, reply)
+        appendConversation(ConversationRole.ASSISTANT, reply, modelTag = modelTag)
+        haptics.playQuoteLocked()
+        _mutableState.update { it.copy(statusHeadline = reply, spokenResponse = reply) }
         navigateTo(AppScreen.WATCHERS_ACTIVITY)
         voicePipeline.speak(reply)
     }
@@ -992,22 +1473,31 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
             haptics.playGuardrailWarning()
             return
         }
-        if (!uiState.value.walletSession.isConnected) {
+        val current = uiState.value
+        if (!current.walletSession.isConnected) {
             _mutableState.update { it.copy(statusHeadline = "Connect a Solana MWA wallet first to sign.") }
             connectWallet(sender)
             return
         }
 
-        enclave.authenticateWithBiometric(
-            activity = activity,
-            title = "Authorize Solana Seed Vault Swap",
-            subtitle = "Swap ${staged.inputAmountFormatted} ${staged.inputSymbol} for ~${staged.outputAmountFormatted} ${staged.targetToken.symbol}",
-            onAuthorized = { executeMwaSignAndSend(staged, sender) },
-            onDenied = { reason ->
-                haptics.playGuardrailWarning()
-                _mutableState.update { it.copy(statusHeadline = "Biometric denied: $reason") }
-            }
-        )
+        if (enclave.requiresBiometricForAmount(staged.intent.amountUsd, current.guardrails)) {
+            enclave.authenticateWithBiometric(
+                activity = activity,
+                title = "Authorize High-Value Solana Swap",
+                subtitle = "Swap ${staged.inputAmountFormatted} ${staged.inputSymbol} ($${staged.intent.amountUsd.toInt()}) -> ~${staged.outputAmountFormatted} ${staged.targetToken.symbol}",
+                onAuthorized = {
+                    haptics.playQuoteLocked()
+                    executeMwaSignAndSend(staged, sender)
+                },
+                onDenied = { reason ->
+                    haptics.playGuardrailWarning()
+                    _mutableState.update { it.copy(statusHeadline = "Biometric denied: $reason") }
+                }
+            )
+        } else {
+            haptics.playListeningTick()
+            executeMwaSignAndSend(staged, sender)
+        }
     }
 
     private fun executeMwaSignAndSend(staged: StagedSwapQuote, sender: ActivityResultSender) {
@@ -1142,7 +1632,9 @@ class VoiceTraderViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         super.onCleared()
+        realtimeAlertJob?.cancel()
         voicePipeline.release()
+        haptics.release()
         sensorMonitor.stop()
     }
 }

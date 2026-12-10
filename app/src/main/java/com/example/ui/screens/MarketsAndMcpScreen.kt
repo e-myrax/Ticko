@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -42,16 +44,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.intelligence.SolanaTradingIntelligence
+import com.example.domain.model.GuardrailConfig
 import com.example.domain.model.TokenMarketSnapshot
+import com.example.domain.model.WhaleRadarEntry
 import com.example.ui.VoiceTraderUiState
 import com.example.ui.components.Apple3DIconBadge
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
+import com.example.ui.components.RugPullShieldBadge
 import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.CoinGeckoGreen
+import com.example.ui.theme.EmberGlowBright
 import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.OrbCyan
 import com.example.ui.theme.OrbViolet
+import com.example.ui.theme.SolanaMint
 
 @Composable
 fun MarketsAndMcpScreen(
@@ -66,6 +75,7 @@ fun MarketsAndMcpScreen(
     val tokens = LocalGlassTokens.current
     var searchFilter by remember { mutableStateOf("") }
     var mcpPrompt by remember { mutableStateOf("What is the top Solana DePIN token?") }
+    var showWhaleRadar by remember { mutableStateOf(false) }
 
     val filteredPools = remember(state.trendingPools, searchFilter) {
         if (searchFilter.isBlank()) state.trendingPools
@@ -76,10 +86,20 @@ fun MarketsAndMcpScreen(
         }
     }
 
+    val filteredRadar = remember(state.whaleRadar, searchFilter) {
+        if (searchFilter.isBlank()) state.whaleRadar
+        else state.whaleRadar.filter {
+            it.pool.symbol.contains(searchFilter, ignoreCase = true) ||
+                it.signalLabel.contains(searchFilter, ignoreCase = true) ||
+                it.pool.dexName.contains(searchFilter, ignoreCase = true)
+        }
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp)
+            .testTag("markets_lazy_column"),
         contentPadding = PaddingValues(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -347,25 +367,102 @@ fun MarketsAndMcpScreen(
             }
         }
 
-        // On-Chain Solana Trending Pools
+        // Segmented Mode Switcher: Live Pools vs Whale Momentum Radar
         item {
-            Text(
-                text = "ON-CHAIN SOLANA TRENDING POOLS (1H)",
-                style = MaterialTheme.typography.labelMedium,
-                color = EmberOrange,
+            Column(
                 modifier = Modifier
                     .widthIn(max = 620.dp)
                     .fillMaxWidth()
-            )
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LiquidGlassPill(
+                        accentColor = if (!showWhaleRadar) EmberOrange else null,
+                        filledAccent = !showWhaleRadar,
+                        onClick = { showWhaleRadar = false },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("markets_mode_pools")
+                    ) {
+                        Text(
+                            text = "Live Pools (${filteredPools.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (!showWhaleRadar) Color.White else tokens.textPrimary,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+                    }
+                    LiquidGlassPill(
+                        accentColor = if (showWhaleRadar) OrbViolet else null,
+                        filledAccent = showWhaleRadar,
+                        onClick = { showWhaleRadar = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("markets_mode_radar")
+                    ) {
+                        Text(
+                            text = "Whale Radar (${filteredRadar.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (showWhaleRadar) Color.White else tokens.textPrimary,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (showWhaleRadar) {
+                        "WHALE & POOL MOMENTUM RADAR (1H VELOCITY)"
+                    } else {
+                        "ON-CHAIN SOLANA TRENDING POOLS (1H)"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (showWhaleRadar) OrbCyan else EmberOrange
+                )
+            }
         }
 
-        items(filteredPools, key = { "${it.poolAddress}_${it.mintAddress}" }) { pool ->
-            TrendingPoolGlassRow(
-                pool = pool,
-                minLiquidityUsd = state.guardrails.minPoolLiquidityUsd,
-                onTapDetail = { onSelectTokenDetail(pool) },
-                onTapQuickBuy = { onQuickBuyToken(pool) }
-            )
+        if (showWhaleRadar) {
+            if (filteredRadar.isEmpty()) {
+                item {
+                    LiquidGlassCard(
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier
+                            .widthIn(max = 620.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Syncing CoinGecko 1h pool transaction velocity & liquidity turnover...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = tokens.textSecondary,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            } else {
+                items(filteredRadar, key = { "radar_${it.pool.poolAddress}_${it.pool.symbol}" }) { entry ->
+                    WhaleRadarGlassRow(
+                        entry = entry,
+                        guardrails = state.guardrails,
+                        onTapDetail = { onSelectTokenDetail(entry.pool) },
+                        onTapQuickBuy = { onQuickBuyToken(entry.pool) }
+                    )
+                }
+            }
+        } else {
+            items(filteredPools, key = { "${it.poolAddress}_${it.mintAddress}" }) { pool ->
+                TrendingPoolGlassRow(
+                    pool = pool,
+                    guardrails = state.guardrails,
+                    onTapDetail = { onSelectTokenDetail(pool) },
+                    onTapQuickBuy = { onQuickBuyToken(pool) }
+                )
+            }
         }
     }
 }
@@ -423,13 +520,16 @@ private fun CoreAssetGlassCard(
 @Composable
 private fun TrendingPoolGlassRow(
     pool: TokenMarketSnapshot,
-    minLiquidityUsd: Double,
+    guardrails: GuardrailConfig,
     onTapDetail: () -> Unit,
     onTapQuickBuy: () -> Unit
 ) {
     val glass = LocalGlassTokens.current
-    val passesLiquidity = pool.reserveInUsd >= minLiquidityUsd
+    val passesLiquidity = pool.reserveInUsd >= guardrails.minPoolLiquidityUsd
     val priceText = if (pool.priceUsd < 0.01) String.format("%.6f", pool.priceUsd) else String.format("%.3f", pool.priceUsd)
+    val shield = remember(pool, guardrails) {
+        SolanaTradingIntelligence.assessTokenSafety(pool, guardrails)
+    }
 
     LiquidGlassCard(
         shape = RoundedCornerShape(22.dp),
@@ -460,11 +560,18 @@ private fun TrendingPoolGlassRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "Liq $${formatCompact(pool.reserveInUsd)} • 1h Tx ${pool.txCount1h}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (passesLiquidity) glass.textSecondary else AlertCrimson
-                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RugPullShieldBadge(assessment = shield, symbol = pool.symbol)
+                    Text(
+                        text = "Liq $${formatCompact(pool.reserveInUsd)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (passesLiquidity) glass.textSecondary else AlertCrimson
+                    )
+                }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
@@ -492,6 +599,119 @@ private fun TrendingPoolGlassRow(
                     color = EmberOrange,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WhaleRadarGlassRow(
+    entry: WhaleRadarEntry,
+    guardrails: GuardrailConfig,
+    onTapDetail: () -> Unit,
+    onTapQuickBuy: () -> Unit
+) {
+    val glass = LocalGlassTokens.current
+    val pool = entry.pool
+    val shield = remember(pool, guardrails) {
+        SolanaTradingIntelligence.assessTokenSafety(pool, guardrails)
+    }
+    val signalColor = when (entry.signalLabel) {
+        "Whale Surge" -> EmberGlowBright
+        "Breakout Flow" -> SolanaMint
+        else -> OrbCyan
+    }
+
+    LiquidGlassCard(
+        elevated = true,
+        accentGlow = signalColor,
+        cornerGlow = signalColor,
+        shape = RoundedCornerShape(22.dp),
+        onClick = onTapDetail,
+        modifier = Modifier
+            .widthIn(max = 620.dp)
+            .fillMaxWidth()
+            .testTag("whale_radar_card_${pool.symbol}")
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = signalColor.copy(alpha = 0.20f),
+                shape = CircleShape,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "${entry.velocityScore}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = signalColor
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = pool.symbol,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = glass.textPrimary
+                    )
+                    Surface(
+                        color = signalColor.copy(alpha = 0.16f),
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = entry.signalLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = signalColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RugPullShieldBadge(assessment = shield, symbol = "radar_${pool.symbol}")
+                    Text(
+                        text = "${pool.txCount1h} txs/1h • ${String.format("%.1fx", entry.turnoverRatio)} vol/liq",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = String.format("%+.1f%% 1h", pool.priceChange1h),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (pool.priceChange1h >= 0) glass.deltaPositive else glass.deltaNegative
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LiquidGlassPill(
+                    accentColor = EmberOrange,
+                    onClick = onTapQuickBuy
+                ) {
+                    Text(
+                        text = "Swap",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = EmberOrange,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
     }

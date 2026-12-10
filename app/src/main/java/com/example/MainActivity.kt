@@ -15,6 +15,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +40,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
@@ -56,6 +66,9 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.configureAppCheck
+import com.example.data.local.StrategyOrderEntity
+import com.example.domain.model.InAppAlertEvent
+import com.example.domain.model.RebalanceSuggestion
 import com.example.hardware.NfcTradeManager
 import com.example.hardware.NfcTradePayload
 import com.example.ui.AppScreen
@@ -63,6 +76,7 @@ import com.example.ui.VoiceTraderUiState
 import com.example.ui.VoiceTraderViewModel
 import com.example.ui.components.AppleFloatingTabBar
 import com.example.ui.components.DockTabItem
+import com.example.ui.components.FloatingInAppAlertBanner
 import com.example.ui.components.LiquidGlassBackground
 import com.example.ui.screens.ActivityDrawerScreen
 import com.example.ui.screens.ChatBoxScreen
@@ -204,6 +218,23 @@ class MainActivity : FragmentActivity() {
                         },
                         onToggleWatcher = viewModel::toggleWatcher,
                         onDeleteWatcher = viewModel::deleteWatcher,
+                        onArmAlertOnly = { token -> viewModel.armPriceAlert(token, 5.0, true) },
+                        onCreateQuickDca = viewModel::createQuickDcaStrategy,
+                        onCreateQuickTakeProfit = viewModel::createQuickTakeProfit,
+                        onToggleStrategy = viewModel::toggleStrategy,
+                        onDeleteStrategy = viewModel::deleteStrategy,
+                        onExecuteStrategyNow = viewModel::executeStrategyNow,
+                        onRefreshPortfolio = { viewModel.refreshPortfolioHealth() },
+                        onExecuteRebalance = { sug ->
+                            viewModel.submitCommand(
+                                "Swap $${sug.amountUsd.toInt()} of ${sug.fromSymbol} to ${sug.toSymbol}",
+                                routeToChatIfFromHome = false
+                            )
+                        },
+                        onToggleSoundCues = viewModel::setSoundCuesEnabled,
+                        onTestAudioCue = viewModel::testAudioCue,
+                        onActAlertBanner = viewModel::actOnAlertBanner,
+                        onDismissAlertBanner = viewModel::dismissAlertBanner,
                         onConnectAndBrief = { viewModel.openPostConnectBriefingOrConnect(activityResultSender) },
                         onOpenAiConversationFromSheet = viewModel::pauseExecutionSheetForAiChat,
                         onResumeStagedSwap = viewModel::resumeExecutionSheet
@@ -281,12 +312,15 @@ class MainActivity : FragmentActivity() {
         val data = intent?.data
         if (data?.scheme == "voicetrader" && data.host == "trade") {
             val autoListen = data.getBooleanQueryParameter("autoListen", false)
+            val autoStage = data.getBooleanQueryParameter("autoStage", true)
             val symbol = data.getQueryParameter("symbol")
             val amount = data.getQueryParameter("amountUsd")
             if (autoListen) {
                 toggleOrStartVoiceWithPermissionCheck()
-            } else if (!symbol.isNullOrBlank() && !amount.isNullOrBlank()) {
-                viewModel.submitCommand("Buy $$amount of $symbol")
+            } else if (!symbol.isNullOrBlank() && autoStage && !amount.isNullOrBlank()) {
+                viewModel.submitCommand("Buy $$amount of $symbol", routeToChatIfFromHome = false)
+            } else if (!symbol.isNullOrBlank()) {
+                viewModel.openTokenDetailByQuery(symbol)
             }
         }
         nfcTradeManager.handleNfcLaunchIntent(intent) { payload ->
@@ -326,6 +360,18 @@ private fun VoiceTraderAppShell(
     onShareNfc: (com.example.domain.model.StagedSwapQuote) -> Unit,
     onToggleWatcher: (Long, Boolean) -> Unit,
     onDeleteWatcher: (Long) -> Unit,
+    onArmAlertOnly: (com.example.domain.model.TokenMarketSnapshot) -> Unit,
+    onCreateQuickDca: (String, Double, Int) -> Unit,
+    onCreateQuickTakeProfit: (String, Double, Double) -> Unit,
+    onToggleStrategy: (Long, Boolean) -> Unit,
+    onDeleteStrategy: (Long) -> Unit,
+    onExecuteStrategyNow: (StrategyOrderEntity) -> Unit,
+    onRefreshPortfolio: () -> Unit,
+    onExecuteRebalance: (RebalanceSuggestion) -> Unit,
+    onToggleSoundCues: (Boolean) -> Unit,
+    onTestAudioCue: () -> Unit,
+    onActAlertBanner: (InAppAlertEvent) -> Unit,
+    onDismissAlertBanner: () -> Unit,
     onConnectAndBrief: () -> Unit,
     onOpenAiConversationFromSheet: () -> Unit,
     onResumeStagedSwap: () -> Unit
@@ -415,71 +461,109 @@ private fun VoiceTraderAppShell(
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        when (state.activeScreen) {
-                            AppScreen.HOME -> HomeHubScreen(
-                                state = state,
-                                onOpenVoiceOrb = onOpenVoiceOrb,
-                                onOpenChatBox = onOpenChatBox,
-                                onNavigate = onNavigate,
-                                onOpenTokenDetail = onOpenTokenDetail,
-                                onSubmitPrompt = { prompt -> onSubmitCommand(prompt, true) },
-                                onOpenScanner = onOpenScanner,
-                                onConnectAndBrief = onConnectAndBrief,
-                                onQuickTradeToken = { token -> onStageSwapDirect(token, 10.0) }
-                            )
-                            AppScreen.VOICE_ORB -> VoiceOrbStageScreen(
-                                state = state,
-                                onClose = onCloseVoiceOrChat,
-                                onToggleVoice = onToggleVoice,
-                                onStopSpeaking = onStopSpeaking,
-                                onOpenChatBox = onOpenChatBox,
-                                onToggleInlineInput = onToggleVoiceInlineInput,
-                                onSubmitTextFallback = { prompt -> onSubmitCommand(prompt, false) }
-                            )
-                            AppScreen.CHAT_BOX -> ChatBoxScreen(
-                                state = state,
-                                onClose = onCloseVoiceOrChat,
-                                onClearChat = onClearConversation,
-                                onSubmitMessage = { prompt -> onSubmitCommand(prompt, false) },
-                                onOpenVoiceOrb = onOpenVoiceOrb,
-                                onOpenScanner = onOpenScanner,
-                                onQuickSwapToken = { sym -> onSubmitCommand("Buy $10 of $sym", false) },
-                                onInspectToken = onOpenTokenDetailByQuery,
-                                onResumeStagedSwap = onResumeStagedSwap
-                            )
-                            AppScreen.MARKETS -> MarketsAndMcpScreen(
-                                state = state,
-                                onRefresh = onRefreshMarkets,
-                                onSelectTokenDetail = onOpenTokenDetail,
-                                onQuickBuyToken = { token -> onStageSwapDirect(token, 10.0) },
-                                onRunSectorQuery = { sector -> onSubmitCommand("How is the $sector sector doing?", true) },
-                                onRunMcpQuery = onRunMcpQuery
-                            )
-                            AppScreen.TOKEN_DETAIL -> TokenDetailScreen(
-                                token = state.selectedTokenDetail,
-                                isLoading = state.isLoadingTokenDetail,
-                                onBack = onNavigateBack,
-                                onStageSwap = onStageSwapDirect,
-                                onArmWatcher = onArmWatcherForToken,
-                                onAskGeminiAboutToken = { snap ->
-                                    onNavigate(AppScreen.CHAT_BOX)
-                                    onSubmitCommand("Tell me about ${snap.symbol} (${snap.name}) liquidity and recent momentum", false)
-                                }
-                            )
-                            AppScreen.WATCHERS_ACTIVITY -> ActivityDrawerScreen(
-                                state = state,
-                                onToggleWatcher = onToggleWatcher,
-                                onDeleteWatcher = onDeleteWatcher
-                            )
-                            AppScreen.WALLET_SETTINGS -> WalletSettingsScreen(
-                                state = state,
-                                onBack = onNavigateBack,
-                                onConnectWallet = onConnectWallet,
-                                onDisconnectWallet = onDisconnectWallet,
-                                onSaveGuardrails = onSaveGuardrails,
-                                onToggleGlassMode = onToggleGlassMode,
-                                onOpenScanner = onOpenScanner
-                            )
+                        AnimatedContent(
+                            targetState = state.activeScreen,
+                            transitionSpec = {
+                                (fadeIn(tween(220)) + scaleIn(initialScale = 0.97f, animationSpec = tween(220))) togetherWith
+                                    fadeOut(tween(150))
+                            },
+                            label = "screenTransition"
+                        ) { targetScreen ->
+                            when (targetScreen) {
+                                AppScreen.HOME -> HomeHubScreen(
+                                    state = state,
+                                    onOpenVoiceOrb = onOpenVoiceOrb,
+                                    onOpenChatBox = onOpenChatBox,
+                                    onNavigate = onNavigate,
+                                    onOpenTokenDetail = onOpenTokenDetail,
+                                    onSubmitPrompt = { prompt -> onSubmitCommand(prompt, true) },
+                                    onOpenScanner = onOpenScanner,
+                                    onConnectAndBrief = onConnectAndBrief,
+                                    onQuickTradeToken = { token -> onStageSwapDirect(token, 10.0) }
+                                )
+                                AppScreen.VOICE_ORB -> VoiceOrbStageScreen(
+                                    state = state,
+                                    onClose = onCloseVoiceOrChat,
+                                    onToggleVoice = onToggleVoice,
+                                    onStopSpeaking = onStopSpeaking,
+                                    onOpenChatBox = onOpenChatBox,
+                                    onToggleInlineInput = onToggleVoiceInlineInput,
+                                    onSubmitTextFallback = { prompt -> onSubmitCommand(prompt, false) }
+                                )
+                                AppScreen.CHAT_BOX -> ChatBoxScreen(
+                                    state = state,
+                                    onClose = onCloseVoiceOrChat,
+                                    onClearChat = onClearConversation,
+                                    onSubmitMessage = { prompt -> onSubmitCommand(prompt, false) },
+                                    onOpenVoiceOrb = onOpenVoiceOrb,
+                                    onOpenScanner = onOpenScanner,
+                                    onQuickSwapToken = { sym -> onSubmitCommand("Buy $10 of $sym", false) },
+                                    onInspectToken = onOpenTokenDetailByQuery,
+                                    onResumeStagedSwap = onResumeStagedSwap
+                                )
+                                AppScreen.MARKETS -> MarketsAndMcpScreen(
+                                    state = state,
+                                    onRefresh = onRefreshMarkets,
+                                    onSelectTokenDetail = onOpenTokenDetail,
+                                    onQuickBuyToken = { token -> onStageSwapDirect(token, 10.0) },
+                                    onRunSectorQuery = { sector -> onSubmitCommand("How is the $sector sector doing?", true) },
+                                    onRunMcpQuery = onRunMcpQuery
+                                )
+                                AppScreen.TOKEN_DETAIL -> TokenDetailScreen(
+                                    token = state.selectedTokenDetail,
+                                    isLoading = state.isLoadingTokenDetail,
+                                    guardrails = state.guardrails,
+                                    onBack = onNavigateBack,
+                                    onStageSwap = onStageSwapDirect,
+                                    onArmWatcher = onArmWatcherForToken,
+                                    onArmAlertOnly = onArmAlertOnly,
+                                    onAskGeminiAboutToken = { snap ->
+                                        onNavigate(AppScreen.CHAT_BOX)
+                                        onSubmitCommand("Tell me about ${snap.symbol} (${snap.name}) liquidity and recent momentum", false)
+                                    }
+                                )
+                                AppScreen.WATCHERS_ACTIVITY -> ActivityDrawerScreen(
+                                    state = state,
+                                    onToggleWatcher = onToggleWatcher,
+                                    onDeleteWatcher = onDeleteWatcher,
+                                    onCreateQuickDca = onCreateQuickDca,
+                                    onCreateQuickTakeProfit = onCreateQuickTakeProfit,
+                                    onToggleStrategy = onToggleStrategy,
+                                    onDeleteStrategy = onDeleteStrategy,
+                                    onExecuteStrategyNow = onExecuteStrategyNow,
+                                    onRefreshPortfolio = onRefreshPortfolio,
+                                    onExecuteRebalance = onExecuteRebalance
+                                )
+                                AppScreen.WALLET_SETTINGS -> WalletSettingsScreen(
+                                    state = state,
+                                    onBack = onNavigateBack,
+                                    onConnectWallet = onConnectWallet,
+                                    onDisconnectWallet = onDisconnectWallet,
+                                    onSaveGuardrails = onSaveGuardrails,
+                                    onToggleGlassMode = onToggleGlassMode,
+                                    onOpenScanner = onOpenScanner,
+                                    onToggleSoundCues = onToggleSoundCues,
+                                    onTestAudioCue = onTestAudioCue
+                                )
+                            }
+                        }
+
+                        // Real-time Floating Liquid Glass In-App Alert Banner
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = state.activeAlertBanner != null,
+                            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+                            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                        ) {
+                            state.activeAlertBanner?.let { banner ->
+                                FloatingInAppAlertBanner(
+                                    alert = banner,
+                                    onAction = { onActAlertBanner(banner) },
+                                    onDismiss = onDismissAlertBanner
+                                )
+                            }
                         }
                     }
                 }
@@ -499,6 +583,8 @@ private fun VoiceTraderAppShell(
             onShareNfc = onShareNfc,
             walletConnected = state.walletSession.isConnected,
             hasPostConnectAiConversation = state.hasPostConnectAiConversation,
+            guardrails = state.guardrails,
+            biometricThresholdUsd = state.guardrails.biometricThresholdUsd,
             onOpenAiConversation = onOpenAiConversationFromSheet
         )
     }

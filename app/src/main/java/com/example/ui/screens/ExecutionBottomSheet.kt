@@ -49,13 +49,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.intelligence.SolanaTradingIntelligence
+import com.example.domain.model.GuardrailConfig
 import com.example.domain.model.StagedSwapQuote
 import com.example.ui.components.Apple3DIconBadge
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.RugPullShieldBadge
 import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.CoinGeckoGreen
+import com.example.ui.theme.EmberGlowBright
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.ObsidianBackdropMid
+import com.example.ui.theme.OrbViolet
 import com.example.ui.theme.PearlBackdropMid
 import com.example.ui.theme.SeekerPurple
 import com.example.ui.theme.SolanaMint
@@ -73,12 +78,22 @@ fun ExecutionBottomSheet(
     onShareNfc: (StagedSwapQuote) -> Unit,
     walletConnected: Boolean = true,
     hasPostConnectAiConversation: Boolean = true,
+    guardrails: GuardrailConfig = GuardrailConfig(),
+    biometricThresholdUsd: Double = guardrails.biometricThresholdUsd,
     onOpenAiConversation: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val tokens = LocalGlassTokens.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var slideProgress by remember(staged) { mutableFloatStateOf(0f) }
+    val shield = remember(staged, guardrails) {
+        SolanaTradingIntelligence.assessTokenSafety(
+            snapshot = staged.targetToken,
+            guardrails = guardrails,
+            estimatedImpactPct = staged.estimatedPriceImpactPct
+        )
+    }
+    val requiresBiometrics = biometricThresholdUsd <= 0.0 || staged.intent.amountUsd >= biometricThresholdUsd
 
     ModalBottomSheet(
         onDismissRequest = onCancel,
@@ -148,7 +163,35 @@ fun ExecutionBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Shield Score + Configurable Biometric Policy Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RugPullShieldBadge(assessment = shield, symbol = staged.targetToken.symbol)
+                Surface(
+                    color = (if (requiresBiometrics) OrbViolet else SolanaMint).copy(alpha = 0.16f),
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("biometric_policy_chip")
+                ) {
+                    Text(
+                        text = if (requiresBiometrics) {
+                            "BiometricPrompt ≥ $${biometricThresholdUsd.toInt()}"
+                        } else {
+                            "Fast Swap (< $${biometricThresholdUsd.toInt()})"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (requiresBiometrics) EmberGlowBright else SolanaMint,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             if (!staged.guardrailEvaluation.passed) {
                 LiquidGlassCard(

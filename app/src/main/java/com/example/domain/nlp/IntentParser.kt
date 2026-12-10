@@ -46,6 +46,26 @@ object IntentParser {
         RegexOption.IGNORE_CASE
     )
 
+    private val alertPriceRegex = Regex(
+        """^(?:alert|notify)(?:\s+me)?\s+(?:if|when)\s+([a-zA-Z0-9]+)\s+(hits|reaches|goes\s+above|above|crosses|drops\s+below|below|falls\s+below|drops)\s+\$?(\d+(?:\.\d+)?)\s*(%|percent)?$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val dcaStrategyRegex = Regex(
+        """^(?:set|create|start)?\s*(?:a\s+)?(daily|weekly|hourly)?\s*\$?(\d+(?:\.\d+)?)\s*(?:dollars?|bucks?|usd)?\s*dca\s+(?:into|to|on|for)\s+([a-zA-Z0-9]+)(?:\s+(daily|weekly|hourly))?$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val dcaAltRegex = Regex(
+        """^dca\s+\$?(\d+(?:\.\d+)?)\s*(?:dollars?|bucks?|usd)?\s+(?:into|to|on|for)\s+([a-zA-Z0-9]+)(?:\s+(daily|weekly|hourly))?$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val takeProfitRegex = Regex(
+        """^(?:take\s+profit|tp|auto\s+take\s+profit)\s+(?:on\s+)?([a-zA-Z0-9]+)\s+(?:at|when)\s*\+?(\d+(?:\.\d+)?)\s*(%|percent)?$""",
+        RegexOption.IGNORE_CASE
+    )
+
     private val shortPriceRegex = Regex(
         """^price\s+(?:of\s+)?([a-zA-Z0-9]{2,10})$""",
         RegexOption.IGNORE_CASE
@@ -71,6 +91,15 @@ object IntentParser {
             )
         }
 
+        if (lower.contains("portfolio health") || lower == "rebalance" || lower == "rebalance portfolio" || lower == "check my portfolio") {
+            return VoiceIntent(
+                intentType = IntentType.PORTFOLIO_HEALTH,
+                action = TradeAction.INFO,
+                targetQuery = "PORTFOLIO",
+                rawTranscript = rawInput
+            )
+        }
+
         // Direct Base58 mint paste
         if (SolanaTokenRegistry.isValidSolanaMint(rawInput.trim())) {
             return VoiceIntent(
@@ -78,6 +107,86 @@ object IntentParser {
                 action = TradeAction.INFO,
                 targetQuery = rawInput.trim(),
                 resolvedMint = rawInput.trim(),
+                rawTranscript = rawInput
+            )
+        }
+
+        // Alert-only threshold voice command ("Alert me if SOL hits 200", "Notify me when BONK drops below 0.00002")
+        alertPriceRegex.find(normalized)?.let { match ->
+            val target = match.groupValues[1].uppercase()
+            val verb = match.groupValues[2].lowercase()
+            val threshold = match.groupValues[3].toDoubleOrNull() ?: 0.0
+            val isPct = match.groupValues[4].isNotBlank()
+            val condType = when {
+                isPct && verb.contains("drop") -> ConditionType.PRICE_DROP_PERCENT
+                verb.contains("below") || verb.contains("drop") || verb.contains("fall") -> ConditionType.PRICE_TARGET_BELOW
+                else -> ConditionType.PRICE_TARGET_ABOVE
+            }
+            return VoiceIntent(
+                intentType = IntentType.CREATE_WATCHER,
+                action = TradeAction.INFO,
+                sourceToken = "SOL",
+                targetQuery = target,
+                amountUsd = 10.0,
+                conditionType = condType,
+                conditionThreshold = threshold,
+                alertOnly = true,
+                rawTranscript = rawInput
+            )
+        }
+
+        // DCA strategy command ("Set weekly $25 DCA into SOL", "DCA $10 into JUP daily")
+        dcaStrategyRegex.find(normalized)?.let { match ->
+            val cadenceWord = match.groupValues[1].ifBlank { match.groupValues[4] }.lowercase()
+            val amountUsd = match.groupValues[2].toDoubleOrNull() ?: 10.0
+            val target = match.groupValues[3].uppercase()
+            val hours = when (cadenceWord) {
+                "hourly" -> 1
+                "daily" -> 24
+                else -> 168
+            }
+            return VoiceIntent(
+                intentType = IntentType.CREATE_STRATEGY,
+                action = TradeAction.BUY,
+                sourceToken = "SOL",
+                targetQuery = target,
+                amountUsd = amountUsd,
+                strategyCadenceHours = hours,
+                rawTranscript = rawInput
+            )
+        }
+
+        dcaAltRegex.find(normalized)?.let { match ->
+            val amountUsd = match.groupValues[1].toDoubleOrNull() ?: 10.0
+            val target = match.groupValues[2].uppercase()
+            val cadenceWord = match.groupValues[3].lowercase()
+            val hours = when (cadenceWord) {
+                "hourly" -> 1
+                "daily" -> 24
+                else -> 168
+            }
+            return VoiceIntent(
+                intentType = IntentType.CREATE_STRATEGY,
+                action = TradeAction.BUY,
+                sourceToken = "SOL",
+                targetQuery = target,
+                amountUsd = amountUsd,
+                strategyCadenceHours = hours,
+                rawTranscript = rawInput
+            )
+        }
+
+        // Take-Profit strategy command ("Take profit on BONK at +25%")
+        takeProfitRegex.find(normalized)?.let { match ->
+            val target = match.groupValues[1].uppercase()
+            val gainPct = match.groupValues[2].toDoubleOrNull() ?: 25.0
+            return VoiceIntent(
+                intentType = IntentType.CREATE_STRATEGY,
+                action = TradeAction.SELL,
+                sourceToken = target,
+                targetQuery = target,
+                amountUsd = 25.0,
+                takeProfitPercent = gainPct,
                 rawTranscript = rawInput
             )
         }
@@ -102,6 +211,7 @@ object IntentParser {
                 amountUsd = usd,
                 conditionType = condType,
                 conditionThreshold = threshold,
+                alertOnly = false,
                 rawTranscript = rawInput
             )
         }
@@ -118,6 +228,7 @@ object IntentParser {
                 amountUsd = usd,
                 conditionType = ConditionType.PRICE_DROP_PERCENT,
                 conditionThreshold = pct,
+                alertOnly = false,
                 rawTranscript = rawInput
             )
         }

@@ -7,6 +7,8 @@ enum class IntentType {
     TRENDING_DISCOVERY,
     SECTOR_INTELLIGENCE,
     CREATE_WATCHER,
+    CREATE_STRATEGY,
+    PORTFOLIO_HEALTH,
     OPEN_SCANNER,
     CANCEL_TRADE,
     MCP_QUERY
@@ -53,7 +55,10 @@ data class VoiceIntent(
     val conditionThreshold: Double? = null,
     val maxSlippageBps: Int = 100,
     val rawTranscript: String = "",
-    val usedAiFallback: Boolean = false
+    val usedAiFallback: Boolean = false,
+    val alertOnly: Boolean = false,
+    val strategyCadenceHours: Int? = null,
+    val takeProfitPercent: Double? = null
 )
 
 data class TokenMarketSnapshot(
@@ -80,7 +85,9 @@ data class GuardrailConfig(
     val maxTradeUsd: Double = 250.0,
     val maxSlippageBps: Int = 100,
     val minPoolLiquidityUsd: Double = 25_000.0,
-    val genesisVerified: Boolean = false
+    val genesisVerified: Boolean = false,
+    val biometricThresholdUsd: Double = 100.0,
+    val soundCuesEnabled: Boolean = true
 )
 
 data class GuardrailEvaluation(
@@ -138,4 +145,63 @@ data class KnownSolanaToken(
     val coingeckoId: String,
     val decimals: Int,
     val category: String
+)
+
+enum class RiskTier {
+    SAFE,
+    CAUTION,
+    HIGH_RISK
+}
+
+data class TokenRiskAssessment(
+    val score: Int,
+    val tier: RiskTier,
+    val summary: String,
+    val flags: List<String>
+)
+
+data class WhaleRadarEntry(
+    val pool: TokenMarketSnapshot,
+    val velocityScore: Int,
+    val turnoverRatio: Double,
+    val signalLabel: String
+)
+
+data class PortfolioHolding(
+    val symbol: String,
+    val name: String,
+    val mintAddress: String,
+    val uiAmount: Double,
+    val priceUsd: Double,
+    val valueUsd: Double,
+    val allocationPct: Double,
+    val category: String
+)
+
+data class RebalanceSuggestion(
+    val title: String,
+    val fromSymbol: String,
+    val toSymbol: String,
+    val amountUsd: Double,
+    val reason: String
+)
+
+data class PortfolioHealthReport(
+    val totalValueUsd: Double,
+    val healthScore: Int,
+    val riskSummary: String,
+    val holdings: List<PortfolioHolding>,
+    val suggestions: List<RebalanceSuggestion>
+)
+
+data class InAppAlertEvent(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val symbol: String,
+    val amountUsd: Double,
+    val livePriceUsd: Double,
+    val isAlertOnly: Boolean = false,
+    val isStrategyExecution: Boolean = false,
+    val timestampMs: Long = System.currentTimeMillis()
 )

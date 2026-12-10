@@ -25,12 +25,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,10 +61,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.model.InAppAlertEvent
+import com.example.domain.model.RiskTier
+import com.example.domain.model.TokenRiskAssessment
 import com.example.ui.AppScreen
+import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.EmberAmbientGlow
 import com.example.ui.theme.EmberDeep
 import com.example.ui.theme.EmberGlowBright
@@ -78,6 +89,7 @@ import com.example.ui.theme.PearlAuroraPeach
 import com.example.ui.theme.PearlBackdropBottom
 import com.example.ui.theme.PearlBackdropMid
 import com.example.ui.theme.PearlBackdropTop
+import com.example.ui.theme.SolanaMint
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -233,8 +245,19 @@ fun LiquidGlassCard(
     Box(
         modifier = if (onClick != null) base.clickable(onClick = onClick) else base
     ) {
-        if (cornerGlow != null) {
-            Canvas(modifier = Modifier.matchParentSize()) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            // Subtle Apple Liquid Glass inner top specular sheen
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (tokens.isLightGlass) 0.28f else 0.08f),
+                        Color.Transparent
+                    ),
+                    startY = 0f,
+                    endY = size.height * 0.36f
+                )
+            )
+            if (cornerGlow != null) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(cornerGlow.copy(alpha = 0.28f), Color.Transparent),
@@ -682,3 +705,134 @@ fun AppleFloatingTabBar(
         }
     }
 }
+
+@Composable
+fun RugPullShieldBadge(
+    assessment: TokenRiskAssessment,
+    symbol: String,
+    modifier: Modifier = Modifier
+) {
+    val badgeColor = when (assessment.tier) {
+        RiskTier.SAFE -> SolanaMint
+        RiskTier.CAUTION -> EmberGlowBright
+        RiskTier.HIGH_RISK -> AlertCrimson
+    }
+    Surface(
+        color = badgeColor.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f)),
+        shape = CircleShape,
+        modifier = modifier.testTag("shield_badge_$symbol")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Shield,
+                contentDescription = "Liquidity Risk Shield Score ${assessment.score}",
+                tint = badgeColor,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = "Shield ${assessment.score}",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = badgeColor,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+fun FloatingInAppAlertBanner(
+    alert: InAppAlertEvent,
+    onAction: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalGlassTokens.current
+    LiquidGlassCard(
+        elevated = true,
+        accentGlow = EmberOrange,
+        cornerGlow = EmberGlowBright,
+        shape = RoundedCornerShape(22.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("in_app_alert_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(EmberOrange.copy(alpha = 0.22f))
+            ) {
+                Icon(
+                    imageVector = Icons.Default.NotificationsActive,
+                    contentDescription = "Real-time alert",
+                    tint = EmberGlowBright,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = alert.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = alert.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            LiquidGlassPill(
+                accentColor = EmberOrange,
+                filledAccent = true,
+                onClick = onAction,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("act_alert_banner_button")
+            ) {
+                Text(
+                    text = if (alert.isAlertOnly) "Inspect" else "Stage",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("dismiss_alert_banner_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Dismiss alert",
+                    tint = tokens.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+

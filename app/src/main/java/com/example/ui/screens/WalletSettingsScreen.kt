@@ -64,6 +64,8 @@ fun WalletSettingsScreen(
     onSaveGuardrails: (GuardrailConfig) -> Unit,
     onToggleGlassMode: () -> Unit,
     onOpenScanner: () -> Unit,
+    onToggleSoundCues: (Boolean) -> Unit = {},
+    onTestAudioCue: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
@@ -72,6 +74,7 @@ fun WalletSettingsScreen(
     var maxTradeUsd by remember(state.guardrails) { mutableFloatStateOf(state.guardrails.maxTradeUsd.toFloat()) }
     var maxSlippageBps by remember(state.guardrails) { mutableFloatStateOf(state.guardrails.maxSlippageBps.toFloat()) }
     var minLiquidityUsd by remember(state.guardrails) { mutableFloatStateOf(state.guardrails.minPoolLiquidityUsd.toFloat()) }
+    var biometricThresholdUsd by remember(state.guardrails) { mutableFloatStateOf(state.guardrails.biometricThresholdUsd.toFloat()) }
 
     Column(
         modifier = modifier
@@ -279,6 +282,23 @@ fun WalletSettingsScreen(
                         colors = SliderDefaults.colors(thumbColor = EmberOrange, activeTrackColor = EmberOrange)
                     )
 
+                    Text(
+                        text = if (biometricThresholdUsd <= 0f) {
+                            "BiometricPrompt Threshold: Every Swap ($0+)"
+                        } else {
+                            "BiometricPrompt Required For Swaps ≥ $${biometricThresholdUsd.toInt()}"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tokens.textPrimary
+                    )
+                    Slider(
+                        value = biometricThresholdUsd,
+                        onValueChange = { biometricThresholdUsd = it },
+                        valueRange = 0f..1000f,
+                        colors = SliderDefaults.colors(thumbColor = OrbViolet, activeTrackColor = OrbViolet),
+                        modifier = Modifier.testTag("biometric_threshold_slider")
+                    )
+
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Button(
@@ -287,7 +307,8 @@ fun WalletSettingsScreen(
                                 state.guardrails.copy(
                                     maxTradeUsd = maxTradeUsd.toDouble(),
                                     maxSlippageBps = maxSlippageBps.toInt(),
-                                    minPoolLiquidityUsd = minLiquidityUsd.toDouble()
+                                    minPoolLiquidityUsd = minLiquidityUsd.toDouble(),
+                                    biometricThresholdUsd = biometricThresholdUsd.toDouble()
                                 )
                             )
                         },
@@ -341,6 +362,45 @@ fun WalletSettingsScreen(
                             onCheckedChange = { onToggleGlassMode() },
                             colors = SwitchDefaults.colors(checkedThumbColor = EmberOrange),
                             modifier = Modifier.testTag("toggle_glass_mode_button")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Apple Glass Audio Cues",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = tokens.textPrimary
+                            )
+                            Text(
+                                text = "Minimal glass taps & chimes paired with haptics",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = state.guardrails.soundCuesEnabled,
+                            onCheckedChange = onToggleSoundCues,
+                            colors = SwitchDefaults.colors(checkedThumbColor = SolanaMint),
+                            modifier = Modifier.testTag("toggle_sound_cues_switch")
+                        )
+                    }
+
+                    LiquidGlassPill(
+                        accentColor = EmberOrange,
+                        onClick = onTestAudioCue,
+                        modifier = Modifier.testTag("test_audio_cue_button")
+                    ) {
+                        Text(
+                            text = "Test Apple Glass Chime",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmberOrange,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
                     }
 

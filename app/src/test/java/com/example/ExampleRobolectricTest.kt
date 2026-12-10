@@ -7,17 +7,26 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.StrategyOrderEntity
+import com.example.data.security.SecurityEnclaveManager
+import com.example.domain.intelligence.SolanaTradingIntelligence
 import com.example.domain.model.ConditionType
 import com.example.domain.model.ConversationMessage
 import com.example.domain.model.ConversationRole
+import com.example.domain.model.GuardrailConfig
 import com.example.domain.model.GuardrailEvaluation
+import com.example.domain.model.InAppAlertEvent
 import com.example.domain.model.IntentType
+import com.example.domain.model.RiskTier
 import com.example.domain.model.StagedSwapQuote
 import com.example.domain.model.TokenMarketSnapshot
 import com.example.domain.model.VoiceIntent
@@ -27,13 +36,18 @@ import com.example.ui.AppScreen
 import com.example.ui.VoiceTraderUiState
 import com.example.ui.components.AppleFloatingTabBar
 import com.example.ui.components.DockTabItem
+import com.example.ui.components.FloatingInAppAlertBanner
+import com.example.ui.screens.ActivityDrawerScreen
 import com.example.ui.screens.ChatBoxScreen
 import com.example.ui.screens.ExecutionBottomSheet
 import com.example.ui.screens.HomeHubScreen
+import com.example.ui.screens.MarketsAndMcpScreen
 import com.example.ui.screens.TokenDetailScreen
 import com.example.ui.screens.VoiceOrbStageScreen
+import com.example.ui.screens.WalletSettingsScreen
 import com.example.ui.theme.VoiceTraderTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -336,5 +350,232 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Seeker...1234 • AI Trade Check-In Verified ✓").assertIsDisplayed()
         composeRule.onNodeWithTag("resume_staged_swap_pill").assertIsDisplayed().performClick()
         assertTrue(resumeClicked)
+    }
+
+    @Test
+    fun `fast path parses price alert, dca strategy, and portfolio health commands`() {
+        val alertIntent = IntentParser.parseFastPath("Alert me if SOL hits 200", null)
+        assertEquals(IntentType.CREATE_WATCHER, alertIntent?.intentType)
+        assertEquals("SOL", alertIntent?.targetQuery)
+        assertEquals(true, alertIntent?.alertOnly)
+        assertEquals(ConditionType.PRICE_TARGET_ABOVE, alertIntent?.conditionType)
+        assertEquals(200.0, alertIntent?.conditionThreshold ?: 0.0, 0.001)
+
+        val dcaIntent = IntentParser.parseFastPath("Set weekly $25 DCA into SOL", null)
+        assertEquals(IntentType.CREATE_STRATEGY, dcaIntent?.intentType)
+        assertEquals("SOL", dcaIntent?.targetQuery)
+        assertEquals(25.0, dcaIntent?.amountUsd ?: 0.0, 0.001)
+        assertEquals(168, dcaIntent?.strategyCadenceHours)
+
+        val healthIntent = IntentParser.parseFastPath("Check my portfolio health", null)
+        assertEquals(IntentType.PORTFOLIO_HEALTH, healthIntent?.intentType)
+    }
+
+    @Test
+    fun `trading intelligence evaluates rug pull shield whale radar and portfolio health`() {
+        val safeSol = TokenMarketSnapshot(
+            symbol = "SOL",
+            name = "Solana",
+            mintAddress = "So11111111111111111111111111111111111111112",
+            priceUsd = 190.0,
+            priceChange24h = 4.0,
+            priceChange1h = 1.5,
+            reserveInUsd = 20_000_000.0,
+            volume24hUsd = 15_000_000.0,
+            txCount1h = 1200
+        )
+        val thinUnverified = TokenMarketSnapshot(
+            symbol = "SHADY",
+            name = "ShadyCoin",
+            mintAddress = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+            priceUsd = 0.001,
+            priceChange24h = 85.0,
+            priceChange1h = 12.0,
+            reserveInUsd = 4_000.0,
+            volume24hUsd = 120_000.0,
+            txCount1h = 120
+        )
+
+        val guardrails = GuardrailConfig(minPoolLiquidityUsd = 25_000.0)
+        val safeShield = SolanaTradingIntelligence.assessTokenSafety(safeSol, guardrails)
+        val riskyShield = SolanaTradingIntelligence.assessTokenSafety(thinUnverified, guardrails, estimatedImpactPct = 4.5)
+        assertEquals(RiskTier.SAFE, safeShield.tier)
+        assertEquals(RiskTier.HIGH_RISK, riskyShield.tier)
+
+        val radar = SolanaTradingIntelligence.buildWhaleMomentumRadar(listOf(thinUnverified, safeSol), guardrails)
+        assertEquals("SOL", radar.first().pool.symbol)
+        assertEquals("Whale Surge", radar.first().signalLabel)
+
+        val report = SolanaTradingIntelligence.evaluatePortfolioHealth(
+            solBalance = 2.0,
+            splBalances = emptyMap(),
+            snapshotsByMintOrSymbol = mapOf("SOL" to safeSol)
+        )
+        assertTrue(report.totalValueUsd > 350.0)
+        assertTrue(report.suggestions.isNotEmpty())
+    }
+
+    @Test
+    fun `security enclave evaluates configurable biometric threshold accurately`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val enclave = SecurityEnclaveManager(context)
+        val config = GuardrailConfig(biometricThresholdUsd = 100.0)
+
+        assertFalse(enclave.requiresBiometricForAmount(25.0, config))
+        assertTrue(enclave.requiresBiometricForAmount(100.0, config))
+        assertTrue(enclave.requiresBiometricForAmount(250.0, config))
+        assertTrue(enclave.requiresBiometricForAmount(5.0, GuardrailConfig(biometricThresholdUsd = 0.0)))
+    }
+
+    @Test
+    fun `in app alert banner triggers action and dismiss`() {
+        var acted = false
+        var dismissed = false
+        val alert = InAppAlertEvent(
+            id = "a1",
+            title = "Price Alert: SOL hit $200.00",
+            subtitle = "Target reached — tap to stage swap.",
+            symbol = "SOL",
+            amountUsd = 25.0,
+            livePriceUsd = 200.0
+        )
+
+        composeRule.setContent {
+            VoiceTraderTheme {
+                FloatingInAppAlertBanner(
+                    alert = alert,
+                    onAction = { acted = true },
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("in_app_alert_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("act_alert_banner_button").performClick()
+        assertTrue(acted)
+        composeRule.onNodeWithTag("dismiss_alert_banner_button").performClick()
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun `markets screen toggles to whale radar cards`() {
+        val sol = TokenMarketSnapshot(
+            symbol = "SOL",
+            name = "Solana",
+            mintAddress = "So11111111111111111111111111111111111111112",
+            priceUsd = 190.0,
+            priceChange24h = 5.0,
+            priceChange1h = 2.5,
+            reserveInUsd = 20_000_000.0,
+            volume24hUsd = 10_000_000.0,
+            txCount1h = 850
+        )
+        val radar = SolanaTradingIntelligence.buildWhaleMomentumRadar(listOf(sol), GuardrailConfig())
+
+        composeRule.setContent {
+            VoiceTraderTheme {
+                MarketsAndMcpScreen(
+                    state = VoiceTraderUiState(
+                        trendingPools = listOf(sol),
+                        whaleRadar = radar
+                    ),
+                    onRefresh = {},
+                    onSelectTokenDetail = {},
+                    onQuickBuyToken = {},
+                    onRunSectorQuery = {},
+                    onRunMcpQuery = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("markets_lazy_column").performScrollToNode(hasTestTag("markets_mode_radar"))
+        composeRule.onNodeWithTag("markets_mode_radar").performClick()
+        composeRule.onNodeWithTag("markets_lazy_column").performScrollToNode(hasTestTag("whale_radar_card_SOL"))
+        composeRule.onNodeWithTag("whale_radar_card_SOL").assertIsDisplayed()
+    }
+
+    @Test
+    fun `activity drawer switches to strategies tab and creates dca`() {
+        var quickDcaCreated = false
+        val solMint = "So11111111111111111111111111111111111111112"
+
+        composeRule.setContent {
+            VoiceTraderTheme {
+                ActivityDrawerScreen(
+                    state = VoiceTraderUiState(
+                        strategies = listOf(
+                            StrategyOrderEntity(
+                                id = 1L,
+                                strategyType = "DCA",
+                                sourceSymbol = "USDC",
+                                sourceMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                                targetSymbol = "SOL",
+                                targetMint = solMint,
+                                amountUsd = 25.0,
+                                intervalHours = 168,
+                                baselinePriceUsd = 190.0,
+                                targetPriceUsd = 190.0,
+                                currentPriceUsd = 190.0
+                            )
+                        )
+                    ),
+                    onToggleWatcher = { _, _ -> },
+                    onDeleteWatcher = {},
+                    onCreateQuickDca = { _, _, _ -> quickDcaCreated = true }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("activity_tab_strategies").performClick()
+        composeRule.onNodeWithTag("quick_dca_sol_button").performClick()
+        assertTrue(quickDcaCreated)
+        composeRule.onNodeWithTag("strategy_card_1").assertIsDisplayed()
+    }
+
+    @Test
+    fun `wallet settings renders biometric slider and sound cue controls`() {
+        var testedChime = false
+
+        composeRule.setContent {
+            VoiceTraderTheme {
+                WalletSettingsScreen(
+                    state = VoiceTraderUiState(),
+                    onBack = {},
+                    onConnectWallet = {},
+                    onDisconnectWallet = {},
+                    onSaveGuardrails = {},
+                    onToggleGlassMode = {},
+                    onOpenScanner = {},
+                    onToggleSoundCues = {},
+                    onTestAudioCue = { testedChime = true }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("biometric_threshold_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_sound_cues_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("test_audio_cue_button").performScrollTo().performClick()
+        assertTrue(testedChime)
+    }
+
+    @Test
+    fun `execution sheet renders fast swap chip below biometric threshold`() {
+        val stagedSmall = sampleStagedQuote()
+
+        composeRule.setContent {
+            VoiceTraderTheme {
+                ExecutionBottomSheet(
+                    staged = stagedSmall,
+                    countdownSeconds = 0,
+                    isCountdownComplete = true,
+                    isTxSigning = false,
+                    confirmedSignature = null,
+                    onCancel = {},
+                    onConfirmSign = {},
+                    onShareNfc = {},
+                    walletConnected = true,
+                    hasPostConnectAiConversation = true,
+                    biometricThresholdUsd = 100.0
+                )
+            }
+        }
+        composeRule.onNodeWithTag("biometric_policy_chip").assertIsDisplayed()
+        composeRule.onNodeWithText("Fast Swap (< $100)").assertIsDisplayed()
     }
 }

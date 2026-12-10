@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,40 +51,50 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.intelligence.SolanaTradingIntelligence
+import com.example.domain.model.GuardrailConfig
+import com.example.domain.model.RiskTier
 import com.example.domain.model.TokenMarketSnapshot
 import com.example.ui.components.Apple3DIconBadge
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
+import com.example.ui.components.RugPullShieldBadge
+import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.CoinGeckoGreen
 import com.example.ui.theme.EmberGlowBright
 import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.OrbViolet
 import com.example.ui.theme.SolanaMint
+import kotlin.math.roundToInt
 
 /**
- * Companion Screen 5: Dedicated Token Detail, Live OHLCV Price Chart, Pool Liquidity,
- * Quick Swap Sizing, and 1-Tap Automated Watcher Arming.
+ * Companion Screen 5: Dedicated Token Detail with interactive scrubbable OHLCV chart,
+ * Pre-Trade Rug-Pull & Liquidity Risk Shield, Quick Swap Sizing, and Alert/Watcher Arming.
  */
 @Composable
 fun TokenDetailScreen(
     token: TokenMarketSnapshot?,
     isLoading: Boolean,
+    guardrails: GuardrailConfig = GuardrailConfig(),
     onBack: () -> Unit,
     onStageSwap: (TokenMarketSnapshot, Double) -> Unit,
     onArmWatcher: (TokenMarketSnapshot, Double, Double) -> Unit,
+    onArmAlertOnly: (TokenMarketSnapshot) -> Unit = {},
     onAskGeminiAboutToken: (TokenMarketSnapshot) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val tokens = LocalGlassTokens.current
     var selectedUsdAmount by remember(token?.mintAddress) { mutableDoubleStateOf(10.0) }
+    var scrubbedIndex by remember(token?.mintAddress) { mutableStateOf<Int?>(null) }
     val scrollState = rememberScrollState()
 
     Column(
@@ -162,7 +177,11 @@ fun TokenDetailScreen(
                 return@Column
             }
 
-            // Hero Token Price & Category Card
+            val shield = remember(token, guardrails) {
+                SolanaTradingIntelligence.assessTokenSafety(token, guardrails)
+            }
+
+            // Hero Token Price & Interactive Chart Card
             LiquidGlassCard(
                 elevated = true,
                 cornerGlow = EmberOrange,
@@ -210,34 +229,50 @@ fun TokenDetailScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    val formattedPrice = when {
-                        token.priceUsd <= 0.0 -> "0.00"
-                        token.priceUsd < 0.0001 -> String.format("%.8f", token.priceUsd)
-                        token.priceUsd < 1.0 -> String.format("%.4f", token.priceUsd)
-                        else -> String.format("%.2f", token.priceUsd)
+                    val displayedPrice = scrubbedIndex?.let { idx ->
+                        token.ohlcvCloses.getOrNull(idx)
+                    } ?: token.priceUsd
+                    val formattedPrice = formatDetailPrice(displayedPrice)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "$$formattedPrice",
+                            style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.textPrimary
+                        )
+                        if (scrubbedIndex != null && token.ohlcvCloses.size >= 2) {
+                            val base = token.ohlcvCloses.first().takeIf { it > 0.0 } ?: displayedPrice
+                            val pctDelta = if (base > 0.0) ((displayedPrice - base) / base) * 100.0 else 0.0
+                            Text(
+                                text = String.format("Candle #%d (%+.2f%%)", scrubbedIndex!! + 1, pctDelta),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EmberGlowBright
+                            )
+                        }
                     }
-                    Text(
-                        text = "$$formattedPrice",
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = tokens.textPrimary
-                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Expanded Gradient OHLCV Chart
                     if (token.ohlcvCloses.size >= 2) {
                         Text(
-                            text = "COINGECKO 60M ON-CHAIN CURVE",
+                            text = "COINGECKO 60M CURVE • DRAG TO INSPECT",
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.textSecondary
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         ExpandedOhlcvAreaChart(
                             points = token.ohlcvCloses,
+                            scrubIndex = scrubbedIndex,
+                            onScrubChange = { scrubbedIndex = it },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(132.dp)
+                                .height(140.dp)
                         )
                     } else if (isLoading) {
                         Row(
@@ -250,6 +285,79 @@ fun TokenDetailScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.textSecondary
                             )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Pre-Trade Rug-Pull & Liquidity Risk Shield Card
+            val shieldAccent = when (shield.tier) {
+                RiskTier.SAFE -> SolanaMint
+                RiskTier.CAUTION -> EmberGlowBright
+                RiskTier.HIGH_RISK -> AlertCrimson
+            }
+            LiquidGlassCard(
+                elevated = true,
+                accentGlow = shieldAccent,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("token_shield_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Apple3DIconBadge(
+                                iconRes = R.drawable.ic_3d_shield_guard,
+                                contentDescription = "Liquidity Shield",
+                                containerSize = 38.dp,
+                                iconSize = 22.dp,
+                                glowColor = shieldAccent
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Liquidity & Rug-Pull Shield",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = tokens.textPrimary
+                                )
+                                Text(
+                                    text = shield.summary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textSecondary
+                                )
+                            }
+                        }
+                        RugPullShieldBadge(assessment = shield, symbol = token.symbol)
+                    }
+                    if (shield.flags.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            shield.flags.forEach { flag ->
+                                Surface(
+                                    color = tokens.pillFill,
+                                    shape = CircleShape
+                                ) {
+                                    Text(
+                                        text = flag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -304,7 +412,7 @@ fun TokenDetailScreen(
                                     clipboard.setPrimaryClip(ClipData.newPlainText("Mint", token.mintAddress))
                                     Toast.makeText(context, "Mint copied", Toast.LENGTH_SHORT).show()
                                 },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
@@ -320,7 +428,7 @@ fun TokenDetailScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Swap Amount Selector + Primary Trade / Watcher Actions
+            // Swap Amount Selector + Primary Trade / Watcher / Alert Actions
             LiquidGlassCard(
                 elevated = true,
                 shape = RoundedCornerShape(24.dp),
@@ -397,6 +505,30 @@ fun TokenDetailScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedButton(
+                        onClick = { onArmAlertOnly(token) },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("detail_arm_alert_only_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsNone,
+                            contentDescription = null,
+                            tint = SolanaMint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Price Alert Only (+5% Target)",
+                            color = tokens.textPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
@@ -408,9 +540,38 @@ fun TokenDetailScreen(
 @Composable
 private fun ExpandedOhlcvAreaChart(
     points: List<Double>,
+    scrubIndex: Int?,
+    onScrubChange: (Int?) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier) {
+    Canvas(
+        modifier = modifier
+            .pointerInput(points) {
+                detectTapGestures(
+                    onTap = { offset ->
+                        if (points.size >= 2 && size.width > 0) {
+                            val idx = ((offset.x / size.width.toFloat()) * (points.size - 1))
+                                .roundToInt()
+                                .coerceIn(0, points.lastIndex)
+                            onScrubChange(if (scrubIndex == idx) null else idx)
+                        }
+                    }
+                )
+            }
+            .pointerInput(points) {
+                detectHorizontalDragGestures(
+                    onDragEnd = { onScrubChange(null) },
+                    onDragCancel = { onScrubChange(null) }
+                ) { change, _ ->
+                    if (points.size >= 2 && size.width > 0) {
+                        val idx = ((change.position.x / size.width.toFloat()) * (points.size - 1))
+                            .roundToInt()
+                            .coerceIn(0, points.lastIndex)
+                        onScrubChange(idx)
+                    }
+                }
+            }
+    ) {
         if (points.size < 2) return@Canvas
         val minVal = points.minOrNull() ?: return@Canvas
         val maxVal = points.maxOrNull() ?: return@Canvas
@@ -419,17 +580,20 @@ private fun ExpandedOhlcvAreaChart(
 
         val linePath = Path()
         val fillPath = Path()
-        points.forEachIndexed { idx, value ->
+        val coords = points.mapIndexed { idx, value ->
             val x = idx * stepX
             val normalizedY = ((value - minVal) / range).toFloat()
             val y = size.height - (normalizedY * size.height * 0.82f) - size.height * 0.09f
+            Offset(x, y)
+        }
+        coords.forEachIndexed { idx, pt ->
             if (idx == 0) {
-                linePath.moveTo(x, y)
-                fillPath.moveTo(x, size.height)
-                fillPath.lineTo(x, y)
+                linePath.moveTo(pt.x, pt.y)
+                fillPath.moveTo(pt.x, size.height)
+                fillPath.lineTo(pt.x, pt.y)
             } else {
-                linePath.lineTo(x, y)
-                fillPath.lineTo(x, y)
+                linePath.lineTo(pt.x, pt.y)
+                fillPath.lineTo(pt.x, pt.y)
             }
         }
         fillPath.lineTo(size.width, size.height)
@@ -446,8 +610,22 @@ private fun ExpandedOhlcvAreaChart(
             brush = Brush.horizontalGradient(listOf(OrbViolet, EmberOrange, SolanaMint)),
             style = Stroke(width = 5f, cap = StrokeCap.Round)
         )
-        val lastY = size.height - (((points.last() - minVal) / range).toFloat() * size.height * 0.82f) - size.height * 0.09f
-        drawCircle(color = SolanaMint, radius = 7f, center = Offset(size.width, lastY))
+
+        val focusIdx = scrubIndex?.coerceIn(0, coords.lastIndex)
+        if (focusIdx != null) {
+            val focus = coords[focusIdx]
+            drawLine(
+                color = Color.White.copy(alpha = 0.45f),
+                start = Offset(focus.x, 0f),
+                end = Offset(focus.x, size.height),
+                strokeWidth = 2.5f
+            )
+            drawCircle(color = EmberOrange.copy(alpha = 0.32f), radius = 16f, center = focus)
+            drawCircle(color = Color.White, radius = 7f, center = focus)
+        } else {
+            val last = coords.last()
+            drawCircle(color = SolanaMint, radius = 7f, center = last)
+        }
     }
 }
 
@@ -459,6 +637,13 @@ private fun DetailStatCell(label: String, value: String) {
         Spacer(modifier = Modifier.height(2.dp))
         Text(text = value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tokens.textPrimary)
     }
+}
+
+private fun formatDetailPrice(price: Double): String = when {
+    price <= 0.0 -> "0.00"
+    price < 0.0001 -> String.format("%.8f", price)
+    price < 1.0 -> String.format("%.4f", price)
+    else -> String.format("%.2f", price)
 }
 
 private fun formatDetailUsd(value: Double): String = when {

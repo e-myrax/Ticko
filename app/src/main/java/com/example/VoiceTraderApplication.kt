@@ -40,6 +40,7 @@ class VoiceTraderApplication : Application() {
         watcherAndTradeRepository = WatcherAndTradeRepository(
             context = this,
             watcherDao = db.priceWatcherDao(),
+            strategyDao = db.strategyOrderDao(),
             receiptDao = db.tradeReceiptDao()
         )
         aiRepository = GeminiAiRepository(marketRepository)

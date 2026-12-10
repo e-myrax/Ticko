@@ -102,11 +102,13 @@ class GeminiAiRepository(
                         "TRENDING_DISCOVERY",
                         "SECTOR_INTELLIGENCE",
                         "CREATE_WATCHER",
+                        "CREATE_STRATEGY",
+                        "PORTFOLIO_HEALTH",
                         "OPEN_SCANNER",
                         "CANCEL_TRADE",
                         "MCP_QUERY"
                     ),
-                    description = "Use CONVERSE for natural dialogue, follow-up Q&A, explanations, and greetings. Use EXECUTE_SWAP only when user explicitly asks to buy, sell, or swap."
+                    description = "Use CONVERSE for natural dialogue. Use CREATE_WATCHER for price alerts/conditional orders, CREATE_STRATEGY for recurring DCA or Take-Profit automation, PORTFOLIO_HEALTH for allocation analysis/rebalancing, and EXECUTE_SWAP only for immediate buys/sells."
                 ),
                 "action" to Schema.enumeration(
                     values = listOf("BUY", "SELL", "SWAP", "INFO"),
@@ -123,7 +125,7 @@ class GeminiAiRepository(
                     nullable = true
                 ),
                 "amountUsd" to Schema.double(
-                    description = "Trade size in USD if executing a swap or creating a watcher"
+                    description = "Trade size in USD if executing a swap, strategy, or watcher"
                 ),
                 "conditionType" to Schema.enumeration(
                     values = listOf("NONE", "PRICE_TARGET_ABOVE", "PRICE_TARGET_BELOW", "PRICE_DROP_PERCENT"),
@@ -133,6 +135,18 @@ class GeminiAiRepository(
                     description = "Numeric USD price target or percentage drop threshold",
                     nullable = true
                 ),
+                "alertOnly" to Schema.boolean(
+                    description = "True if user wants a notification/alert only without auto-staging a swap",
+                    nullable = true
+                ),
+                "strategyCadenceHours" to Schema.integer(
+                    description = "DCA schedule cadence in hours (24 for daily, 168 for weekly)",
+                    nullable = true
+                ),
+                "takeProfitPercent" to Schema.double(
+                    description = "Take-profit target percentage gain (e.g. 25.0 for +25%)",
+                    nullable = true
+                ),
                 "maxSlippageBps" to Schema.integer(
                     description = "Max slippage in basis points (default 100)"
                 ),
@@ -140,7 +154,13 @@ class GeminiAiRepository(
                     description = "Warm, natural, human-sounding conversational response (1-3 crisp sentences) grounded in live CoinGecko data, written for spoken voice delivery."
                 )
             ),
-            optionalProperties = listOf("conditionThreshold", "suggestedToken")
+            optionalProperties = listOf(
+                "conditionThreshold",
+                "suggestedToken",
+                "alertOnly",
+                "strategyCadenceHours",
+                "takeProfitPercent"
+            )
         )
     }
 
@@ -153,6 +173,9 @@ class GeminiAiRepository(
                     "When a user connects their wallet, warmly greet them, share a crisp live Solana market snapshot using CoinGecko data, and ask what tradeable assets or sectors they'd like to analyze or trade before signing any transaction. " +
                     "Use the live CoinGecko prices, On-Chain Solana trending pools, and CoinGecko MCP data injected with each message to give accurate real-time figures. " +
                     "Choose intentType = CONVERSE whenever the user is chatting, asking for analysis, comparing coins, or exploring markets without ordering an immediate swap. " +
+                    "Choose intentType = CREATE_WATCHER (alertOnly=true) when the user asks to be alerted/notified at a price threshold. " +
+                    "Choose intentType = CREATE_STRATEGY when the user asks for recurring DCA or Take-Profit automation. " +
+                    "Choose intentType = PORTFOLIO_HEALTH when the user asks to inspect or rebalance their wallet holdings. " +
                     "Only choose EXECUTE_SWAP when the user explicitly wants to stage a buy/sell/swap right now (e.g. 'yeah grab $15 of that', 'swap $10 to BONK'). " +
                     "Write spokenSynthesis in natural spoken English—avoid robotic labels, markdown asterisks, or raw mint strings unless asked."
             )
@@ -474,6 +497,17 @@ class GeminiAiRepository(
                 null
             }
             val maxSlippageBps = json.optInt("maxSlippageBps", 100).coerceIn(10, 1000)
+            val alertOnly = json.optBoolean("alertOnly", false)
+            val strategyCadenceHours = if (json.has("strategyCadenceHours") && !json.isNull("strategyCadenceHours")) {
+                json.optInt("strategyCadenceHours").takeIf { it > 0 }
+            } else {
+                null
+            }
+            val takeProfitPercent = if (json.has("takeProfitPercent") && !json.isNull("takeProfitPercent")) {
+                json.optDouble("takeProfitPercent").takeIf { !it.isNaN() && it > 0.0 }
+            } else {
+                null
+            }
             val spokenSynthesis = json.optString("spokenSynthesis", "")
                 .ifBlank { mcpContext?.take(220) ?: "I'm ready whenever you want to check a token or make a move." }
 
@@ -504,7 +538,10 @@ class GeminiAiRepository(
                 conditionThreshold = conditionThreshold,
                 maxSlippageBps = maxSlippageBps,
                 rawTranscript = transcript,
-                usedAiFallback = true
+                usedAiFallback = true,
+                alertOnly = alertOnly,
+                strategyCadenceHours = strategyCadenceHours,
+                takeProfitPercent = takeProfitPercent
             )
 
             AiParseResult(

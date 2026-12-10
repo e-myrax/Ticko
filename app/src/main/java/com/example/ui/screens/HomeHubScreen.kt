@@ -67,12 +67,16 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.intelligence.SolanaTradingIntelligence
+import com.example.domain.model.GuardrailConfig
 import com.example.domain.model.TokenMarketSnapshot
+import com.example.domain.model.WhaleRadarEntry
 import com.example.ui.AppScreen
 import com.example.ui.VoiceTraderUiState
 import com.example.ui.components.Apple3DIconBadge
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
+import com.example.ui.components.RugPullShieldBadge
 import com.example.ui.theme.CoinGeckoGreen
 import com.example.ui.theme.EmberDeep
 import com.example.ui.theme.EmberGlowBright
@@ -448,8 +452,13 @@ fun HomeHubScreen(
                         .testTag("tradeable_analysis_carousel")
                 ) {
                     items(liveTokens, key = { "${it.symbol}_${it.mintAddress}" }) { snap ->
+                        val radarMatch = state.whaleRadar.firstOrNull {
+                            it.pool.symbol.equals(snap.symbol, ignoreCase = true)
+                        }
                         TradeableAnalysisCarouselCard(
                             snap = snap,
+                            guardrails = state.guardrails,
+                            radarEntry = radarMatch,
                             onInspect = { onOpenTokenDetail(snap) },
                             onAnalyze = {
                                 onSubmitPrompt(
@@ -703,6 +712,8 @@ fun HomeHubScreen(
 @Composable
 private fun TradeableAnalysisCarouselCard(
     snap: TokenMarketSnapshot,
+    guardrails: GuardrailConfig,
+    radarEntry: WhaleRadarEntry?,
     onInspect: () -> Unit,
     onAnalyze: () -> Unit,
     onQuickTrade: () -> Unit
@@ -710,7 +721,11 @@ private fun TradeableAnalysisCarouselCard(
     val tokens = LocalGlassTokens.current
     val isPositive = snap.priceChange24h >= 0.0
     val deltaColor = if (isPositive) SolanaMint else com.example.ui.theme.AlertCrimson
+    val shield = remember(snap, guardrails) {
+        SolanaTradingIntelligence.assessTokenSafety(snap, guardrails)
+    }
     val analysisVerdict = when {
+        radarEntry != null && radarEntry.velocityScore >= 70 -> "${radarEntry.signalLabel} • Vel ${radarEntry.velocityScore}"
         snap.priceChange24h >= 5.0 -> "Upward momentum • active pool"
         snap.priceChange24h <= -5.0 -> "Pullback zone • check support"
         else -> "Steady flow • tradable on Jupiter"
@@ -801,13 +816,20 @@ private fun TradeableAnalysisCarouselCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Text(
-                text = "Liq $${formatCarouselUsd(snap.reserveInUsd)} • Vol $${formatCarouselUsd(snap.volume24hUsd)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                RugPullShieldBadge(assessment = shield, symbol = snap.symbol)
+                Text(
+                    text = "Liq $${formatCarouselUsd(snap.reserveInUsd)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = analysisVerdict,
                 style = MaterialTheme.typography.labelSmall,

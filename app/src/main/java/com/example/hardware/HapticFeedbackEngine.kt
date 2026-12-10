@@ -6,7 +6,10 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 
-class HapticFeedbackEngine(context: Context) {
+class HapticFeedbackEngine(
+    context: Context,
+    private val audioCueEngine: GlassAudioCueEngine = GlassAudioCueEngine()
+) {
 
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -16,7 +19,14 @@ class HapticFeedbackEngine(context: Context) {
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
+    var soundCuesEnabled: Boolean
+        get() = audioCueEngine.isEnabled
+        set(value) {
+            audioCueEngine.isEnabled = value
+        }
+
     fun playListeningTick() {
+        audioCueEngine.playListeningTap()
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -27,27 +37,46 @@ class HapticFeedbackEngine(context: Context) {
                 .compose()
             v.vibrate(effect)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            v.vibrate(VibrationEffect.createOneShot(25L, 90))
+            v.vibrate(VibrationEffect.createOneShot(22L, 85))
         }
     }
 
     fun playQuoteLocked() {
+        audioCueEngine.playQuoteLocked()
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
         ) {
             val effect = VibrationEffect.startComposition()
-                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.7f, 0)
-                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 90)
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.65f, 0)
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.95f, 85)
                 .compose()
             v.vibrate(effect)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 30, 60, 45), -1))
+            v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 28, 55, 42), -1))
+        }
+    }
+
+    fun playAlertTriggered() {
+        audioCueEngine.playAlertPing()
+        val v = vibrator ?: return
+        if (!v.hasVibrator()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)
+        ) {
+            val effect = VibrationEffect.startComposition()
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.7f, 0)
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.9f, 110)
+                .compose()
+            v.vibrate(effect)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 35, 80, 45), -1))
         }
     }
 
     fun playGuardrailWarning() {
+        audioCueEngine.playWarningThud()
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -64,6 +93,7 @@ class HapticFeedbackEngine(context: Context) {
     }
 
     fun playTransactionConfirmed() {
+        audioCueEngine.playTradeConfirmed()
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -73,8 +103,8 @@ class HapticFeedbackEngine(context: Context) {
             )
         ) {
             val effect = VibrationEffect.startComposition()
-                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_SPIN, 0.6f, 0)
-                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 180)
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_SPIN, 0.65f, 0)
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 170)
                 .compose()
             v.vibrate(effect)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -83,10 +113,15 @@ class HapticFeedbackEngine(context: Context) {
     }
 
     fun playTradeCanceled() {
+        audioCueEngine.playWarningThud()
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 90, 70, 90), -1))
         }
+    }
+
+    fun release() {
+        audioCueEngine.release()
     }
 }

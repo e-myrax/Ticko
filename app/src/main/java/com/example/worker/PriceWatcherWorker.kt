@@ -1,20 +1,12 @@
 package com.example.worker
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.util.Log
-import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.example.MainActivity
-import com.example.R
 import com.example.data.local.VoiceTraderDatabase
 import com.example.data.repository.MarketRepository
+import com.example.service.WatcherNotificationHelper
 
 private const val TAG = "PriceWatcherWorker"
 const val WATCHER_CHANNEL_ID = "voicetrader_watcher_alerts"
@@ -27,26 +19,36 @@ class PriceWatcherWorker(
     override suspend fun doWork(): Result {
         return try {
             val db = VoiceTraderDatabase.getInstance(applicationContext)
-            val dao = db.priceWatcherDao()
-            val activeWatchers = dao.getActiveWatchersSync()
-            if (activeWatchers.isEmpty()) return Result.success()
+            val watcherDao = db.priceWatcherDao()
+            val strategyDao = db.strategyOrderDao()
+
+            val activeWatchers = watcherDao.getActiveWatchersSync()
+            val activeStrategies = strategyDao.getActiveStrategiesSync()
+            if (activeWatchers.isEmpty() && activeStrategies.isEmpty()) {
+                return Result.success()
+            }
 
             val marketRepo = MarketRepository()
-            val mints = activeWatchers.map { it.targetMint }.distinct().joinToString(",")
-            val onChainPrices = runCatching {
-                marketRepo.coinGeckoApi.getOnChainTokenPrices(mints).data?.attributes?.tokenPrices
-            }.getOrNull().orEmpty()
+            val mints = (activeWatchers.map { it.targetMint } + activeStrategies.map { it.targetMint })
+                .distinct()
+                .filter { it.isNotBlank() }
+                .joinToString(",")
+
+            val onChainPrices = if (mints.isNotBlank()) {
+                runCatching {
+                    marketRepo.coinGeckoApi.getOnChainTokenPrices(mints).data?.attributes?.tokenPrices
+                }.getOrNull().orEmpty()
+            } else emptyMap()
+
+            val solPrice = runCatching { marketRepo.fetchSimpleSolPriceUsd() }.getOrDefault(0.0)
+            val nowMs = System.currentTimeMillis()
 
             for (watcher in activeWatchers) {
                 val livePrice = onChainPrices[watcher.targetMint]?.toDoubleOrNull()
-                    ?: if (watcher.targetSymbol.equals("SOL", ignoreCase = true)) {
-                        marketRepo.fetchSimpleSolPriceUsd()
-                    } else {
-                        0.0
-                    }
+                    ?: if (watcher.targetSymbol.equals("SOL", ignoreCase = true)) solPrice else 0.0
 
                 if (livePrice <= 0.0) continue
-                dao.updateCurrentPrice(watcher.id, livePrice)
+                watcherDao.updateCurrentPrice(watcher.id, livePrice)
 
                 val triggered = when (watcher.triggerType) {
                     "ABOVE" -> livePrice >= watcher.targetPriceUsd
@@ -55,67 +57,57 @@ class PriceWatcherWorker(
                 }
 
                 if (triggered) {
-                    dao.markTriggered(watcher.id, System.currentTimeMillis(), livePrice)
-                    fireTriggeredNotification(
-                        watcherId = watcher.id,
+                    watcherDao.markTriggered(watcher.id, nowMs, livePrice)
+                    WatcherNotificationHelper.firePriceAlertNotification(
+                        context = applicationContext,
+                        notificationId = watcher.id.toInt() + 1000,
                         symbol = watcher.targetSymbol,
                         livePrice = livePrice,
-                        amountUsd = watcher.amountUsd
+                        amountUsd = watcher.amountUsd,
+                        isAlertOnly = watcher.alertOnly
                     )
                 }
             }
+
+            for (strategy in activeStrategies) {
+                val livePrice = onChainPrices[strategy.targetMint]?.toDoubleOrNull()
+                    ?: if (strategy.targetSymbol.equals("SOL", ignoreCase = true)) solPrice else 0.0
+                if (livePrice > 0.0) {
+                    strategyDao.updateCurrentPrice(strategy.id, livePrice)
+                }
+
+                if (strategy.strategyType == "DCA" && nowMs >= strategy.nextRunAtMs) {
+                    val nextRun = nowMs + strategy.intervalHours * 3_600_000L
+                    strategyDao.markDcaTriggered(strategy.id, nextRun, livePrice.takeIf { it > 0.0 } ?: strategy.currentPriceUsd)
+                    WatcherNotificationHelper.firePriceAlertNotification(
+                        context = applicationContext,
+                        notificationId = strategy.id.toInt() + 20_000,
+                        symbol = strategy.targetSymbol,
+                        livePrice = livePrice.takeIf { it > 0.0 } ?: strategy.currentPriceUsd,
+                        amountUsd = strategy.amountUsd,
+                        isAlertOnly = false,
+                        customTitle = "Voice DCA Ready: $${strategy.amountUsd.toInt()} -> ${strategy.targetSymbol}",
+                        customBody = "Your ${if (strategy.intervalHours <= 24) "daily" else "weekly"} DCA schedule is due. Tap to confirm via Seed Vault."
+                    )
+                } else if (strategy.strategyType == "TAKE_PROFIT" && livePrice > 0.0 && livePrice >= strategy.targetPriceUsd) {
+                    strategyDao.markTakeProfitTriggered(strategy.id, livePrice)
+                    WatcherNotificationHelper.firePriceAlertNotification(
+                        context = applicationContext,
+                        notificationId = strategy.id.toInt() + 30_000,
+                        symbol = strategy.targetSymbol,
+                        livePrice = livePrice,
+                        amountUsd = strategy.amountUsd,
+                        isAlertOnly = false,
+                        customTitle = "Take-Profit Target Hit: ${strategy.targetSymbol} (+${strategy.targetGainPct.toInt()}%)",
+                        customBody = "${strategy.targetSymbol} hit $${String.format("%.4f", livePrice)}. Tap to lock profit into USDC."
+                    )
+                }
+            }
+
             Result.success()
         } catch (e: Exception) {
             Log.e(TAG, "PriceWatcherWorker error", e)
             Result.retry()
         }
-    }
-
-    private fun fireTriggeredNotification(
-        watcherId: Long,
-        symbol: String,
-        livePrice: Double,
-        amountUsd: Double
-    ) {
-        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                WATCHER_CHANNEL_ID,
-                "CoinGecko Price Watchers",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Alerts when conditional voice watchers hit target CoinGecko prices"
-            }
-            manager.createNotificationChannel(channel)
-        }
-
-        val launchIntent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("voicetrader://trade?symbol=$symbol&amountUsd=$amountUsd&watcherId=$watcherId"),
-            applicationContext,
-            MainActivity::class.java
-        ).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-
-        val pendingIntent = PendingIntent.getActivity(
-            applicationContext,
-            watcherId.toInt(),
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val formattedPrice = if (livePrice < 0.01) String.format("%.6f", livePrice) else String.format("%.2f", livePrice)
-        val notification = NotificationCompat.Builder(applicationContext, WATCHER_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic_tile)
-            .setContentTitle("CoinGecko Alert: $symbol reached $$formattedPrice")
-            .setContentText("Tap to authorize $${amountUsd.toInt()} swap via Seed Vault / MWA.")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        manager.notify(watcherId.toInt() + 1000, notification)
     }
 }

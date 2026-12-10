@@ -73,6 +73,46 @@ class SolanaRpcClient(
         }
     }
 
+    /**
+     * Queries all standard SPL Token accounts for the connected wallet to compute real holdings.
+     */
+    suspend fun getSplTokenBalances(publicKeyBase58: String): Map<String, Double> = withContext(Dispatchers.IO) {
+        try {
+            val filter = JsonObject().apply {
+                addProperty("programId", "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")
+            }
+            val config = JsonObject().apply {
+                addProperty("encoding", "jsonParsed")
+            }
+            val params = JsonArray().apply {
+                add(publicKeyBase58)
+                add(filter)
+                add(config)
+            }
+            val result = rpcCall("getTokenAccountsByOwner", params) ?: return@withContext emptyMap()
+            val accounts = result.getAsJsonObject("result")?.getAsJsonArray("value")
+                ?: return@withContext emptyMap()
+
+            val balances = mutableMapOf<String, Double>()
+            for (entry in accounts) {
+                val info = entry.asJsonObject
+                    .getAsJsonObject("account")
+                    ?.getAsJsonObject("data")
+                    ?.getAsJsonObject("parsed")
+                    ?.getAsJsonObject("info") ?: continue
+                val mint = info.get("mint")?.asString ?: continue
+                val uiAmount = info.getAsJsonObject("tokenAmount")?.get("uiAmount")?.asDouble ?: 0.0
+                if (uiAmount > 0.0) {
+                    balances[mint] = (balances[mint] ?: 0.0) + uiAmount
+                }
+            }
+            balances
+        } catch (e: Exception) {
+            Log.w(TAG, "getSplTokenBalances failed: ${e.message}")
+            emptyMap()
+        }
+    }
+
     suspend fun getSignatureConfirmationStatus(signatureBase58: String): String = withContext(Dispatchers.IO) {
         try {
             val signatures = JsonArray().apply { add(signatureBase58) }
