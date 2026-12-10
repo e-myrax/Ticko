@@ -14,12 +14,14 @@
 
 | Resource | Link |
 | :--- | :--- |
-| **Public GitHub Repository** | [`https://github.com/e-myrax/Ticko-`](https://github.com/e-myrax/Ticko-) |
-| **Installable APK (Direct Download on Push)** | [**Download `Ticko-debug.apk` (Direct Link)**](https://github.com/e-myrax/Ticko-/raw/main/releases/Ticko-debug.apk) *(backed by [`releases/Ticko-debug.apk`](releases/Ticko-debug.apk) — works immediately on push)* |
-| **GitHub Actions Latest Release** | [**`releases/latest/download/Ticko-debug.apk`**](https://github.com/e-myrax/Ticko-/releases/latest/download/Ticko-debug.apk) *(auto-published by [`.github/workflows/release-apk.yml`](.github/workflows/release-apk.yml) after first workflow run)* |
-| **Android App Bundle (AAB)** | `app/build/outputs/bundle/debug/app-debug.aab` |
+| **Public GitHub Repository** | [`https://github.com/e-myrax/Ticko`](https://github.com/e-myrax/Ticko) |
+| **Installable APK (GitHub Release)** | [**Download `Ticko-debug.apk`**](https://github.com/e-myrax/Ticko/releases/latest/download/Ticko-debug.apk) *(auto-published on push via [GitHub Releases](https://github.com/e-myrax/Ticko/releases))* |
+| **Android App Bundle (AAB Release)** | [**Download `Ticko-debug.aab`**](https://github.com/e-myrax/Ticko/releases/latest/download/Ticko-debug.aab) *(generated alongside the APK on every release)* |
+| **Release Build Status (Actions)** | [**View APK Release Workflow**](https://github.com/e-myrax/Ticko/actions/workflows/release-apk.yml) *(builds, tests & publishes `v1.0.0` automatically on push to `main`)* |
 | **3-Minute Demo Video** | [**Watch Walkthrough Video (YouTube / Loom / X)**](https://your-demo-video-link-here) |
 | **Live AI Studio Preview** | [**Launch Preview in Google AI Studio**](https://ais-pre-mjpcqgdczxsgd5u3jos7td-222627781775.europe-west1.run.app) |
+
+> **Why GitHub Releases?** Android builds (`~52 MB` universal APK / `~35 MB` AAB) exceed GitHub's recommended branch blob threshold and `app/build/` is gitignored. Every push to `main` automatically runs [`.github/workflows/release-apk.yml`](.github/workflows/release-apk.yml) to execute unit/Robolectric UI tests and publish signed, installable `Ticko-debug.apk` & `Ticko-debug.aab` assets to [**GitHub Releases**](https://github.com/e-myrax/Ticko/releases).
 
 </div>
 
@@ -122,26 +124,14 @@ Ticko delivers **8 dedicated Compose screens** plus **6 native execution & hardw
 
 ---
 
-## 5. Visual Showcase & 3-Minute Demo Storyboard
+## 5. 3-Minute Demo Storyboard & Screen Flow
 
-> Save 2–4 device/emulator screenshots into `docs/screenshots/` before recording your walkthrough video. A live build screenshot is also archived at [`public/assets/aistudio/Screenshot_2026-12-08-14-15-59-142_com.android.chrome_2a1c7007.jpg`](public/assets/aistudio/Screenshot_2026-12-08-14-15-59-142_com.android.chrome_2a1c7007.jpg).
-
-<div align="center">
-<table>
-  <tr>
-    <td align="center"><strong>1. MWA Wallet Connect Gate</strong></td>
-    <td align="center"><strong>2. Home Hub & Tradeable Carousel</strong></td>
-    <td align="center"><strong>3. Hello/Ticko Voice Orb & Whale Radar</strong></td>
-    <td align="center"><strong>4. Biometric MWA Swap Sheet</strong></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/01-wallet-gate.png" alt="Mandatory MWA Wallet Connect Gate" width="205"/></td>
-    <td><img src="docs/screenshots/02-home-carousel.png" alt="Home Hub and Tradeable Analysis Carousel" width="205"/></td>
-    <td><img src="docs/screenshots/03-voice-radar.png" alt="Hello Ticko Voice Orb and Whale Radar" width="205"/></td>
-    <td><img src="docs/screenshots/04-mwa-swap-sheet.png" alt="Jupiter Biometric MWA Swap Sheet" width="205"/></td>
-  </tr>
-</table>
-</div>
+| Stage | Window | Key Ticko Surfaces Exercised | Core Proof Point for Judges |
+| :--- | :--- | :--- | :--- |
+| **1. Launch & Wallet Gate** | `0:00 – 0:30` | [`WalletConnectGateScreen`](app/src/main/java/com/example/ui/screens/WalletConnectGateScreen.kt) | Structured 2×2 Liquid Glass Bento Grid + compatible Solana wallets (`Seed Vault`, `Phantom`, `Solflare`, `Fake Wallet`) + optional `Skip (Dev)` preview mode. |
+| **2. Wake-Word & CoinGecko Data** | `0:30 – 1:15` | [`HomeHubScreen`](app/src/main/java/com/example/ui/screens/HomeHubScreen.kt), [`VoiceOrbStageScreen`](app/src/main/java/com/example/ui/screens/VoiceOrbStageScreen.kt), [`MarketsAndMcpScreen`](app/src/main/java/com/example/ui/screens/MarketsAndMcpScreen.kt), [`TokenDetailScreen`](app/src/main/java/com/example/ui/screens/TokenDetailScreen.kt) | Say *"Hello"* or *"Ticko"* hands-free -> live CoinGecko 1h trending carousel, Whale Momentum Radar, scrubbable 60m OHLCV chart, and Rug-Pull Shield risk grade. |
+| **3. AI Check-In & Biometric MWA Swap** | `1:15 – 2:20` | [`ChatBoxScreen`](app/src/main/java/com/example/ui/screens/ChatBoxScreen.kt), [`ExecutionBottomSheet`](app/src/main/java/com/example/ui/screens/ExecutionBottomSheet.kt) | CoinGecko Remote MCP + Gemini AI check-in -> Jupiter quote staging -> `BiometricPrompt` gate -> MWA 2.2 wallet signature -> live Solscan tx confirmation. |
+| **4. Automation & Rebalancing** | `2:20 – 3:00` | [`ActivityDrawerScreen`](app/src/main/java/com/example/ui/screens/ActivityDrawerScreen.kt), [`WalletSettingsScreen`](app/src/main/java/com/example/ui/screens/WalletSettingsScreen.kt) | Voice DCA (`Weekly $25 SOL`), Take-Profit / Dip Alerts with One-Tap Swap notifications, and On-Chain Mainnet Portfolio Health Rebalancer. |
 
 ### Recommended ≤ 3-Minute Demo Flow
 1. **0:00 – 0:30 | The Problem & MWA Launch Gate:** Open **Ticko** cleanly disconnected -> show the mandatory **Connect Solana Wallet** gate -> authorize with Seed Vault / Phantom / Fake Wallet and auto-land on the Voice Stage.
@@ -159,8 +149,8 @@ Ticko delivers **8 dedicated Compose screens** plus **6 native execution & hardw
 
 ### 2. Clone & Configure `.env` (Zero API Keys Committed)
 ```bash
-git clone https://github.com/e-myrax/Ticko-.git
-cd Ticko-
+git clone https://github.com/e-myrax/Ticko.git
+cd Ticko
 cp .env.example .env
 ```
 
@@ -177,12 +167,14 @@ COINGECKO_PROXY_URL=https://api.coingecko.com
 # Run all 23 unit & Robolectric Compose UI tests
 ./gradlew :app:testDebugUnitTest
 
-# Build Debug APK & Android App Bundle
+# Build local Debug APK & Android App Bundle (generated under app/build/outputs/)
 ./gradlew :app:assembleDebug :app:bundleDebug
 
-# Or install the pre-packaged APK directly onto a device/emulator:
-adb install -r releases/Ticko-debug.apk
+# Or install directly via ADB onto a connected Android / Seeker device:
+./gradlew :app:installDebug
 ```
+
+> **One-Time GitHub Actions Check:** After pushing to `e-myrax/Ticko`, open **Settings -> Actions -> General -> Workflow permissions** on GitHub and ensure **Read and write permissions** is enabled so [`.github/workflows/release-apk.yml`](.github/workflows/release-apk.yml) can attach `Ticko-debug.apk` & `Ticko-debug.aab` directly to **Releases**.
 
 ---
 
@@ -202,7 +194,7 @@ adb install -r releases/Ticko-debug.apk
 - **Dec 4 – Dec 5:** Added CoinGecko Remote MCP (`CoinGeckoMcpClient`), Firebase AI Logic + App Check synthesis, on-device `SpeechRecognizer`, `SeekerSensorMonitor` (Shake-to-Cancel, Flip-to-Mute, Sunlight boost), CameraX ML Kit QR scanner, NFC HCE trade sharing, Quick Settings Tile, Picture-in-Picture ticker, WorkManager background watchers, and Jetpack Glance Widget.
 - **Dec 6 – Dec 7:** Built Obsidian + Iridescent Liquid Glass UI (`LiquidGlassCard`, `LiquidGlassPill`, floating dock), custom 3D SVG icons (`ic_3d_*`), Home Tradeable Analysis Carousel, and post-connect AI check-in flow.
 - **Dec 8:** Shipped Apple-style glass audio cues + haptics, real-time 15s push notifications + Floating In-App Alert Banner, configurable `BiometricPrompt` USD swap threshold, and four signature features (**Pre-Trade Rug-Pull Shield**, **Whale Momentum Radar**, **Smart Voice DCA & Take-Profit**, **Portfolio Health Rebalancer**).
-- **Dec 9:** Removed all CoinGecko API keys from `.env.example`/`BuildConfig`/APK (routing cleanly via public endpoints + `COINGECKO_PROXY_URL`), implemented **Continuous `"Hello"` / `"Ticko"` Wake-Word Listening**, added the **Strict MWA Wallet Connect Launch Gate**, enforced universal **CoinGecko API attribution** across every screen + widget, added **One-Tap Swap** alert deep links, packaged `releases/Ticko-debug.apk` + `.github/workflows/release-apk.yml`, and verified all 23 unit/Robolectric Compose UI tests + APK/AAB builds.
+- **Dec 9:** Removed all CoinGecko API keys from `.env.example`/`BuildConfig`/APK (routing cleanly via public endpoints + `COINGECKO_PROXY_URL`), implemented **Continuous `"Hello"` / `"Ticko"` Wake-Word Listening**, added the **Structured Liquid-Glass MWA Wallet Connect Gate** (with `Skip (Dev)` preview mode), enforced universal **CoinGecko API attribution** across every screen + widget, added **One-Tap Swap** alert deep links, configured [`.github/workflows/release-apk.yml`](.github/workflows/release-apk.yml) to auto-publish `Ticko-debug.apk` & `Ticko-debug.aab` to GitHub Releases on `e-myrax/Ticko`, and verified all unit/Robolectric Compose UI tests + APK/AAB builds.
 
 ---
 
